@@ -4,7 +4,7 @@ use tree_sitter::Node;
 
 use crate::{
     map::Map,
-    tree::{at, is_owner, nodes, owner, snip, tokens},
+    tree::{at, is_owner, nodes, owner, rest, snip, tokens},
 };
 
 fn changed(o: Node, os: &str, n: Node, ns: &str) -> bool {
@@ -40,6 +40,7 @@ fn moves(old: &[Node], m: &Map) -> HashSet<usize> {
         };
         if let (Some(op), Some(np)) = (o.parent(), n.parent())
             && m.o2n.get(&op.id()).map(|p| p.id()) != Some(np.id())
+            && (m.o2n.contains_key(&op.id()) || m.n2o.contains_key(&np.id()))
         {
             moved.insert(n.id());
         }
@@ -67,7 +68,7 @@ fn moves(old: &[Node], m: &Map) -> HashSet<usize> {
     moved
 }
 
-pub type Op = (String, String, &'static str, String);
+pub type Op = (String, String, &'static str, String, Vec<String>);
 
 pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<Op> {
     let (on, nn) = (nodes(old), nodes(new));
@@ -93,6 +94,7 @@ pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<Op> {
                     at(*n),
                     "insert",
                     format!("{} {}", n.kind(), snip(*n, ns)),
+                    rest(*n, ns),
                 ));
             }
             continue;
@@ -103,6 +105,7 @@ pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<Op> {
                 at(*n),
                 "move",
                 format!("{} {} (from {})", n.kind(), snip(*n, ns), at(o)),
+                vec![],
             ));
         }
         if renamed(o, *n) {
@@ -118,6 +121,7 @@ pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<Op> {
                     at(*n),
                     "rename",
                     format!("{} → {}{places}", key.0, key.1),
+                    vec![],
                 ));
             }
         } else if changed(o, os, *n, ns) {
@@ -126,6 +130,7 @@ pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<Op> {
                 at(*n),
                 "update",
                 format!("{} {} → {}", n.kind(), snip(o, os), snip(*n, ns)),
+                vec![],
             ));
         }
     }
@@ -140,6 +145,7 @@ pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<Op> {
                 at(*o),
                 "delete",
                 format!("{} {}", o.kind(), snip(*o, os)),
+                rest(*o, os),
             ));
         }
     }
@@ -155,7 +161,7 @@ mod tests {
         let (ta, tb) = (parse(a, false).unwrap(), parse(b, false).unwrap());
         diff(ta.root_node(), a, tb.root_node(), b)
             .into_iter()
-            .map(|(_, at, verb, text)| format!("{at} {verb} {text}"))
+            .map(|(_, at, verb, text, _)| format!("{at} {verb} {text}"))
             .collect()
     }
 

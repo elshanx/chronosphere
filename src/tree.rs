@@ -63,6 +63,23 @@ pub fn snip(n: Node, src: &str) -> String {
         .collect()
 }
 
+pub fn rest(n: Node, src: &str) -> Vec<String> {
+    let start = src[..n.start_byte()].rfind('\n').map_or(0, |i| i + 1);
+    let indent: String = src[start..]
+        .chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .collect();
+    src[n.byte_range()]
+        .lines()
+        .skip(1)
+        .map(|l| {
+            l.strip_prefix(indent.as_str())
+                .unwrap_or(l.trim_start())
+                .to_string()
+        })
+        .collect()
+}
+
 pub fn tokens<'t>(n: Node<'t>) -> Vec<&'t str> {
     n.children(&mut n.walk())
         .filter(|c| !c.is_named() && !matches!(c.kind(), ";" | ","))

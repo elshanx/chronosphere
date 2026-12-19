@@ -54,13 +54,16 @@ fn run(cli: Cli) -> Res<()> {
             }
             let bold = Style::new().bold();
             let dim = Style::new().dimmed();
-            println!("{bold}{}{bold:#}", new.display());
+            let file = Style::new()
+                .fg_color(Some(AnsiColor::Magenta.into()))
+                .bold();
+            println!("{file}{}{file:#}", new.display());
             if groups.is_empty() {
                 println!("  {dim}no semantic changes{dim:#}");
             }
             for (group, ops) in groups {
                 println!("  {bold}{group}{bold:#}");
-                for (_, at, verb, text) in ops {
+                for (_, at, verb, text, body) in ops {
                     let color = match verb {
                         "insert" => AnsiColor::Green,
                         "delete" => AnsiColor::Red,
@@ -70,6 +73,13 @@ fn run(cli: Cli) -> Res<()> {
                     };
                     let paint = Style::new().fg_color(Some(color.into())).bold();
                     println!("    {dim}{at:>6}{dim:#} {paint}{verb:<6}{paint:#} {text}");
+                    let tint = Style::new().fg_color(Some(color.into()));
+                    for line in body.iter().take(20) {
+                        println!("{:18}{tint}{line}{tint:#}", "");
+                    }
+                    if body.len() > 20 {
+                        println!("{:18}{dim}… {} more lines{dim:#}", "", body.len() - 20);
+                    }
                 }
             }
         }

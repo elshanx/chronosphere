@@ -4,6 +4,34 @@ use tree_sitter::Node;
 
 use crate::tree::{nodes, sigs};
 
+fn leaves<'s>(n: Node, src: &'s str) -> Vec<&'s str> {
+    nodes(n)
+        .into_iter()
+        .filter(|d| d.named_child_count() == 0)
+        .map(|d| &src[d.byte_range()])
+        .collect()
+}
+
+fn similar(a: Node, sa: &str, b: Node, sb: &str) -> bool {
+    if nodes(a)
+        .iter()
+        .map(|n| n.kind())
+        .eq(nodes(b).iter().map(|n| n.kind()))
+    {
+        return true;
+    }
+    let (la, mut lb) = (leaves(a, sa), leaves(b, sb));
+    let total = la.len() + lb.len();
+    let mut common = 0;
+    for x in la {
+        if let Some(i) = lb.iter().position(|y| *y == x) {
+            lb.swap_remove(i);
+            common += 1;
+        }
+    }
+    4 * common >= total
+}
+
 #[derive(Default)]
 pub struct Map<'a, 'b> {
     pub o2n: HashMap<usize, Node<'b>>,
@@ -55,6 +83,7 @@ impl<'a, 'b> Map<'a, 'b> {
             if let Some((n, _)) = votes
                 .into_values()
                 .max_by_key(|(n, c)| (*c, Reverse(n.byte_range().len())))
+                && similar(*o, os, n, ns)
             {
                 m.link(*o, n);
             }
@@ -79,6 +108,8 @@ impl<'a, 'b> Map<'a, 'b> {
                                 so[&c.id()].0 == sn[&k.id()].0
                             } else {
                                 k.kind() == c.kind()
+                                    && ((c.named_child_count() == 0 && k.named_child_count() == 0)
+                                        || similar(c, os, **k, ns))
                             }
                     });
                     if let (false, Some(&k)) = (m.o2n.contains_key(&c.id()), free) {
