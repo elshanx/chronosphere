@@ -13,6 +13,8 @@ use crate::Res;
 
 pub const DIR: &str = ".chronosphere";
 
+const ZSTD: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
+
 pub type Files = BTreeMap<String, String>;
 
 #[derive(Serialize, Deserialize, Default)]
@@ -111,14 +113,18 @@ impl Repo {
     }
 
     pub fn blob(&self, hash: &str) -> Res<Vec<u8>> {
-        Ok(fs::read(self.path(&format!("objects/{hash}")))?)
+        let bytes = fs::read(self.path(&format!("objects/{hash}")))?;
+        match bytes.starts_with(&ZSTD) {
+            true => Ok(zstd::decode_all(&bytes[..])?),
+            false => Ok(bytes),
+        }
     }
 
     pub fn put_blob(&self, bytes: &[u8]) -> Res<String> {
         let id = hash(bytes);
         let path = self.path(&format!("objects/{id}"));
         if !path.exists() {
-            write_atomic(&path, bytes)?;
+            write_atomic(&path, &zstd::encode_all(bytes, 3)?)?;
         }
         Ok(id)
     }

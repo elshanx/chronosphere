@@ -1,6 +1,6 @@
+mod auto;
 mod diff;
 mod git;
-mod hook;
 mod map;
 mod merge;
 mod refs;
@@ -9,7 +9,7 @@ mod store;
 mod tree;
 mod ui;
 
-use std::{error::Error, fs, path::Path, process::ExitCode, thread::sleep, time::Duration};
+use std::{error::Error, fs, path::Path, process::ExitCode};
 
 use clap::{Args, Parser, Subcommand};
 use report::Change;
@@ -86,18 +86,18 @@ enum Command {
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
-fn snap(repo: &Repo, meta: Meta) -> Res<Option<String>> {
+fn snapshot(meta: Meta) -> Snapshot {
     let Meta {
         intent,
         prompt,
         model,
     } = meta;
-    repo.snap(Snapshot {
+    Snapshot {
         intent,
         prompt,
         model,
         ..Snapshot::default()
-    })
+    }
 }
 
 fn find() -> Res<Repo> {
@@ -110,25 +110,18 @@ fn run(cli: Cli) -> Res<()> {
             let repo = Repo::init(&std::env::current_dir()?)?;
             println!("created {}", repo.root.join(".chronosphere").display());
         }
-        Command::Snap(meta) => match snap(&find()?, meta)? {
+        Command::Snap(meta) => match find()?.snap(snapshot(meta))? {
             Some(id) => println!("snapshot {}", short(&id)),
             None => println!("nothing changed"),
         },
         Command::Watch(meta) => {
             let repo = find()?;
             println!("watching {} (Ctrl-C to stop)", repo.root.display());
-            loop {
-                match snap(&repo, meta.clone()) {
-                    Ok(Some(id)) => report::snapshot(&id, &repo.load(&id)?, ""),
-                    Ok(None) => {}
-                    Err(e) => eprintln!("cs: {e}"),
-                }
-                sleep(Duration::from_secs(1));
-            }
+            auto::watch(&repo, || snapshot(meta.clone()))?;
         }
         Command::Merge { name } => println!("{}", merge::merge(&find()?, &name)?),
         Command::Hook { model } => {
-            let _ = hook::hook(model);
+            let _ = auto::hook(model);
         }
         Command::Git { action } => match action.as_str() {
             "import" => println!(
