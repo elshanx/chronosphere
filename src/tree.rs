@@ -3,6 +3,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
 };
 
+use serde::Serialize;
 use tree_sitter::{Node, Tree};
 
 use crate::Res;
@@ -85,6 +86,15 @@ pub fn tokens<'t>(n: Node<'t>) -> Vec<&'t str> {
         .filter(|c| !c.is_named() && !matches!(c.kind(), ";" | ","))
         .map(|c| c.kind())
         .collect()
+}
+
+#[derive(Serialize)]
+pub struct Op {
+    pub group: String,
+    pub at: String,
+    pub verb: &'static str,
+    pub text: String,
+    pub body: Vec<String>,
 }
 
 pub fn at(n: Node) -> String {

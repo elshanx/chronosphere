@@ -3,10 +3,12 @@ mod map;
 mod report;
 mod store;
 mod tree;
+mod ui;
 
 use std::{error::Error, fs, path::Path, process::ExitCode, thread::sleep, time::Duration};
 
 use clap::{Args, Parser, Subcommand};
+use report::Change;
 use store::{Repo, Snapshot};
 
 #[derive(Parser)]
@@ -46,6 +48,13 @@ enum Command {
     Diff {
         from: Option<String>,
         to: Option<String>,
+        #[arg(long, help = "Print changes as JSON")]
+        json: bool,
+    },
+    #[command(about = "Browse snapshots and diffs in your browser")]
+    Ui {
+        #[arg(long, default_value_t = 7700)]
+        port: u16,
     },
 }
 
@@ -89,9 +98,7 @@ fn run(cli: Cli) -> Res<()> {
         }
         Command::Log => {
             let repo = Repo::find()?;
-            let mut next = repo.head()?;
-            while let Some(id) = next {
-                let s = repo.load(&id)?;
+            for (id, s) in repo.history()? {
                 let old = repo.parent_files(&s)?;
                 let added = s.files.keys().filter(|p| !old.contains_key(*p)).count();
                 let deleted = old.keys().filter(|p| !s.files.contains_key(*p)).count();
@@ -101,19 +108,27 @@ fn run(cli: Cli) -> Res<()> {
                     .filter(|(p, h)| old.get(*p).is_some_and(|o| o != *h))
                     .count();
                 report::snapshot(&id, &s, &format!("  +{added} ~{changed} -{deleted}"));
-                next = s.parent;
             }
         }
         Command::Diff {
             from: Some(a),
             to: Some(b),
+            json,
         } if Path::new(&a).is_file() => {
             let read = |p: &str| fs::read(p).map_err(|e| format!("{p}: {e}"));
             let ops =
                 report::file_diff(&b, &read(&a)?, &read(&b)?).map_err(|e| format!("{b}: {e}"))?;
-            report::ops(&b, ops);
+            let change = Change {
+                path: b,
+                status: "changed",
+                note: String::new(),
+                old: None,
+                new: None,
+                ops: Some(ops),
+            };
+            report::show(json, &[change])?;
         }
-        Command::Diff { from, to } => {
+        Command::Diff { from, to, json } => {
             let repo = Repo::find()?;
             let (old, new) = match (from, to) {
                 (Some(a), Some(b)) => (
@@ -123,16 +138,16 @@ fn run(cli: Cli) -> Res<()> {
                 (Some(a), None) => {
                     let id = repo.resolve(&a)?;
                     let s = repo.load(&id)?;
-                    report::snapshot(&id, &s, "");
+                    if !json {
+                        report::snapshot(&id, &s, "");
+                    }
                     (repo.parent_files(&s)?, s.files)
                 }
-                _ => {
-                    let head = repo.head()?.ok_or("no snapshots yet (run `cs snap`)")?;
-                    (repo.load(&head)?.files, repo.scan()?)
-                }
+                _ => repo.working()?,
             };
-            report::tree_diff(&repo, &old, &new)?;
+            report::show(json, &report::changes(&repo, &old, &new)?)?;
         }
+        Command::Ui { port } => ui::run(&Repo::find()?, port)?,
     }
     Ok(())
 }

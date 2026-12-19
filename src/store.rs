@@ -82,6 +82,21 @@ impl Repo {
             .map_or(Ok(Files::new()), |p| Ok(self.load(p)?.files))
     }
 
+    pub fn history(&self) -> Res<Vec<(String, Snapshot)>> {
+        let (mut out, mut next) = (vec![], self.head()?);
+        while let Some(id) = next {
+            let s = self.load(&id)?;
+            next = s.parent.clone();
+            out.push((id, s));
+        }
+        Ok(out)
+    }
+
+    pub fn working(&self) -> Res<(Files, Files)> {
+        let head = self.head()?.ok_or("no snapshots yet (run `cs snap`)")?;
+        Ok((self.load(&head)?.files, self.scan()?))
+    }
+
     pub fn blob(&self, hash: &str) -> Res<Vec<u8>> {
         Ok(fs::read(self.at("objects", hash))?)
     }

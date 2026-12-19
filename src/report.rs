@@ -6,11 +6,23 @@ use std::{
 use anstream::println;
 use anstyle::{AnsiColor, Style};
 
+use serde::Serialize;
+
 use crate::{
     Res,
-    diff::Op,
     store::{Files, Repo, Snapshot},
+    tree::Op,
 };
+
+#[derive(Serialize)]
+pub struct Change {
+    pub path: String,
+    pub status: &'static str,
+    pub note: String,
+    pub old: Option<String>,
+    pub new: Option<String>,
+    pub ops: Option<Vec<Op>>,
+}
 
 fn paint(c: AnsiColor) -> Style {
     Style::new().fg_color(Some(c.into()))
@@ -31,20 +43,20 @@ fn header(path: &str) {
     println!("{s}{path}{s:#}");
 }
 
-pub fn note(path: &str, verb: &str, text: &str) {
+fn note(path: &str, verb: &str, text: &str) {
     let s = paint(color(verb)).bold();
     header(path);
     let sep = if text.is_empty() { "" } else { " " };
     println!("  {s}{verb}{s:#}{sep}{text}");
 }
 
-pub fn ops(path: &str, ops: Vec<Op>) {
+fn ops(path: &str, ops: &[Op]) {
     let (bold, dim) = (Style::new().bold(), Style::new().dimmed());
-    let mut groups: Vec<(String, Vec<Op>)> = vec![];
+    let mut groups: Vec<(&str, Vec<&Op>)> = vec![];
     for op in ops {
-        match groups.iter_mut().find(|g| g.0 == op.0) {
+        match groups.iter_mut().find(|g| g.0 == op.group) {
             Some(g) => g.1.push(op),
-            None => groups.push((op.0.clone(), vec![op])),
+            None => groups.push((&op.group, vec![op])),
         }
     }
     header(path);
@@ -53,7 +65,14 @@ pub fn ops(path: &str, ops: Vec<Op>) {
     }
     for (group, ops) in groups {
         println!("  {bold}{group}{bold:#}");
-        for (_, at, verb, text, body) in ops {
+        for Op {
+            at,
+            verb,
+            text,
+            body,
+            ..
+        } in ops
+        {
             let (strong, tint) = (paint(color(verb)).bold(), paint(color(verb)));
             println!("    {dim}{at:>6}{dim:#} {strong}{verb:<6}{strong:#} {text}");
             for line in body.iter().take(20) {
@@ -105,23 +124,47 @@ pub fn file_diff(path: &str, old: &[u8], new: &[u8]) -> Res<Vec<Op>> {
     Ok(crate::diff::diff(ot.root_node(), &os, nt.root_node(), &ns))
 }
 
-pub fn tree_diff(repo: &Repo, old: &Files, new: &Files) -> Res<()> {
+pub fn changes(repo: &Repo, old: &Files, new: &Files) -> Res<Vec<Change>> {
     let paths: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
-    if old == new {
+    let mut out = vec![];
+    for path in paths {
+        let (a, b) = (old.get(path), new.get(path));
+        let (status, mut note, mut ops) = match (a, b) {
+            (Some(a), Some(b)) if a == b => continue,
+            (None, _) => ("added", String::new(), None),
+            (_, None) => ("deleted", String::new(), None),
+            _ => ("changed", String::new(), None),
+        };
+        if let (Some(a), Some(b)) = (a, b)
+            && [".ts", ".tsx"].iter().any(|e| path.ends_with(e))
+        {
+            match file_diff(path, &repo.blob(a)?, &repo.blob(b)?) {
+                Ok(found) => ops = Some(found),
+                Err(e) => note = format!("({e})"),
+            }
+        }
+        out.push(Change {
+            path: path.clone(),
+            status,
+            note,
+            old: a.cloned(),
+            new: b.cloned(),
+            ops,
+        });
+    }
+    Ok(out)
+}
+
+pub fn show(json: bool, changes: &[Change]) -> Res<()> {
+    if json {
+        println!("{}", serde_json::to_string_pretty(changes)?);
+    } else if changes.is_empty() {
         println!("no changes");
     }
-    for path in paths {
-        match (old.get(path), new.get(path)) {
-            (Some(a), Some(b)) if a == b => {}
-            (None, _) => note(path, "added", ""),
-            (_, None) => note(path, "deleted", ""),
-            (Some(a), Some(b)) => match [".ts", ".tsx"].iter().any(|e| path.ends_with(e)) {
-                true => match file_diff(path, &repo.blob(a)?, &repo.blob(b)?) {
-                    Ok(found) => ops(path, found),
-                    Err(e) => note(path, "changed", &format!("({e})")),
-                },
-                false => note(path, "changed", ""),
-            },
+    for c in changes.iter().filter(|_| !json) {
+        match &c.ops {
+            Some(found) => ops(&c.path, found),
+            None => note(&c.path, c.status, &c.note),
         }
     }
     Ok(())

@@ -30,6 +30,8 @@ cs log                     # snapshots, newest first, with intent, model and pro
 cs diff                    # last snapshot vs. your files
 cs diff 6e9c               # one snapshot vs. its parent (any unique id prefix)
 cs diff d57f 2860          # two snapshots
+cs diff --json             # any diff above as JSON, for scripts and agents
+cs ui                      # browse snapshots and diffs at http://localhost:7700
 ```
 
 A snapshot stores every file that `.gitignore`, `.git/info/exclude` and your global gitignore do not exclude. Each file is stored once by its BLAKE3 hash in `.chronosphere/objects/`. A snapshot is a JSON file with its parent, time, file hashes, and the optional intent, prompt and model. `cs snap` and `cs watch` skip the snapshot when nothing changed.

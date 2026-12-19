@@ -4,7 +4,7 @@ use tree_sitter::Node;
 
 use crate::{
     map::Map,
-    tree::{at, is_owner, nodes, owner, rest, snip, tokens},
+    tree::{Op, at, is_owner, nodes, owner, rest, snip, tokens},
 };
 
 fn changed(o: Node, os: &str, n: Node, ns: &str) -> bool {
@@ -68,8 +68,6 @@ fn moves(old: &[Node], m: &Map) -> HashSet<usize> {
     moved
 }
 
-pub type Op = (String, String, &'static str, String, Vec<String>);
-
 pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<Op> {
     let (on, nn) = (nodes(old), nodes(new));
     let m = Map::new(&on, os, &nn, ns);
@@ -89,24 +87,24 @@ pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<Op> {
     for n in &nn {
         let Some(&o) = m.n2o.get(&n.id()) else {
             if n.parent().is_none_or(|p| m.n2o.contains_key(&p.id())) {
-                out.push((
-                    owner(*n, ns),
-                    at(*n),
-                    "insert",
-                    format!("{} {}", n.kind(), snip(*n, ns)),
-                    rest(*n, ns),
-                ));
+                out.push(Op {
+                    group: owner(*n, ns),
+                    at: at(*n),
+                    verb: "insert",
+                    text: format!("{} {}", n.kind(), snip(*n, ns)),
+                    body: rest(*n, ns),
+                });
             }
             continue;
         };
         if moved.contains(&n.id()) {
-            out.push((
-                owner(*n, ns),
-                at(*n),
-                "move",
-                format!("{} {} (from {})", n.kind(), snip(*n, ns), at(o)),
-                vec![],
-            ));
+            out.push(Op {
+                group: owner(*n, ns),
+                at: at(*n),
+                verb: "move",
+                text: format!("{} {} (from {})", n.kind(), snip(*n, ns), at(o)),
+                body: vec![],
+            });
         }
         if renamed(o, *n) {
             let key = (&os[o.byte_range()], &ns[n.byte_range()]);
@@ -116,22 +114,22 @@ pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<Op> {
                 } else {
                     String::new()
                 };
-                out.push((
-                    owner(*n, ns),
-                    at(*n),
-                    "rename",
-                    format!("{} → {}{places}", key.0, key.1),
-                    vec![],
-                ));
+                out.push(Op {
+                    group: owner(*n, ns),
+                    at: at(*n),
+                    verb: "rename",
+                    text: format!("{} → {}{places}", key.0, key.1),
+                    body: vec![],
+                });
             }
         } else if changed(o, os, *n, ns) {
-            out.push((
-                owner(*n, ns),
-                at(*n),
-                "update",
-                format!("{} {} → {}", n.kind(), snip(o, os), snip(*n, ns)),
-                vec![],
-            ));
+            out.push(Op {
+                group: owner(*n, ns),
+                at: at(*n),
+                verb: "update",
+                text: format!("{} {} → {}", n.kind(), snip(o, os), snip(*n, ns)),
+                body: vec![],
+            });
         }
     }
     for o in &on {
@@ -140,13 +138,13 @@ pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<Op> {
                 Some(&p) if !is_owner(*o) => owner(p, ns),
                 _ => owner(*o, os),
             };
-            out.push((
+            out.push(Op {
                 group,
-                at(*o),
-                "delete",
-                format!("{} {}", o.kind(), snip(*o, os)),
-                rest(*o, os),
-            ));
+                at: at(*o),
+                verb: "delete",
+                text: format!("{} {}", o.kind(), snip(*o, os)),
+                body: rest(*o, os),
+            });
         }
     }
     out
@@ -161,7 +159,7 @@ mod tests {
         let (ta, tb) = (parse(a, false).unwrap(), parse(b, false).unwrap());
         diff(ta.root_node(), a, tb.root_node(), b)
             .into_iter()
-            .map(|(_, at, verb, text, _)| format!("{at} {verb} {text}"))
+            .map(|op| format!("{} {} {}", op.at, op.verb, op.text))
             .collect()
     }
 
@@ -174,7 +172,7 @@ mod tests {
         let (ta, tb) = (parse(a, false).unwrap(), parse(b, false).unwrap());
         let groups: Vec<String> = diff(ta.root_node(), a, tb.root_node(), b)
             .into_iter()
-            .map(|op| op.0)
+            .map(|op| op.group)
             .collect();
         assert_eq!(groups, ["method A.m", "function f", "top level"]);
     }

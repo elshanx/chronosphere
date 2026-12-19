@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>chronosphere</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d1117; --panel: #161b22; --line: #30363d; --dim: #8b949e; --text: #e6edf3;
+    --insert: #3fb950; --added: #3fb950; --delete: #f85149; --deleted: #f85149;
+    --move: #58a6ff; --rename: #39c5cf; --update: #d29922; --changed: #d29922;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box }
+  body { margin: 0; display: grid; grid-template-columns: 320px 1fr; height: 100dvh; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, sans-serif }
+  nav { overflow: auto; border-right: 1px solid var(--line); background: var(--panel) }
+  nav button { display: block; width: 100%; text-align: left; padding: 10px 16px; border: 0; border-bottom: 1px solid var(--line); background: none; color: inherit; font: inherit; cursor: pointer }
+  nav button:hover, nav button[aria-current] { background: #1f2630 }
+  main { overflow: auto; padding: 24px 32px }
+  h1 { font-size: 18px; margin: 0 0 4px }
+  h2 { font-size: 15px; margin: 32px 0 8px; text-decoration: underline }
+  .id { color: var(--update); font-family: var(--mono) }
+  .dim { color: var(--dim) }
+  .err { color: var(--delete) }
+  .group { font-weight: 600; margin-top: 8px }
+  .op { font-family: var(--mono); font-size: 13px; cursor: pointer; white-space: pre }
+  .op:hover { background: #1f2630 }
+  .verb { font-weight: 700 }
+  .code { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px }
+  pre { margin: 0; min-width: 0; overflow: auto; max-height: 70vh; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font: 12.5px/1.6 var(--mono) }
+  pre div { white-space: pre; padding-right: 12px }
+  pre div::before { content: attr(data-n); display: inline-block; width: 4em; padding-right: 1em; text-align: right; color: var(--dim) }
+  pre .hl { background: color-mix(in srgb, var(--c) 18%, transparent); box-shadow: inset 3px 0 var(--c) }
+</style>
+<nav></nav>
+<main></main>
+<script>
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag)
+    if (cls) e.className = cls
+    if (text != null) e.textContent = text
+    return e
+  }
+  const get = async (url, text) => {
+    const r = await fetch(url)
+    const body = await r.text()
+    if (!r.ok) throw new Error(body)
+    return text ? body : JSON.parse(body)
+  }
+  const ago = t => {
+    const s = Math.max(0, Date.now() / 1000 - t | 0)
+    return s < 60 ? `${s}s` : s < 3600 ? `${s / 60 | 0}m` : s < 86400 ? `${s / 3600 | 0}h` : `${s / 86400 | 0}d`
+  }
+  const verb = v => {
+    const e = el('span', 'verb', v.padEnd(7))
+    e.style.color = `var(--${v})`
+    return e
+  }
+  const nav = document.querySelector('nav'), main = document.querySelector('main')
+  let seq = 0
+
+  const code = text => {
+    const p = el('pre')
+    text.split('\n').forEach((line, i) => {
+      const d = el('div', '', line || ' ')
+      d.dataset.n = i + 1
+      p.append(d)
+    })
+    return p
+  }
+  const mark = (p, at, n, v) => {
+    const i = parseInt(at) - 1
+    for (const d of [...p.children].slice(i, i + n)) {
+      d.classList.add('hl')
+      d.style.setProperty('--c', `var(--${v})`)
+    }
+    return p.children[i]
+  }
+
+  async function file(c) {
+    const sec = el('section')
+    sec.append(el('h2', '', c.path))
+    if (!c.ops) {
+      sec.append(verb(c.status), c.note)
+      return sec
+    }
+    const [old, neu] = (await Promise.all([c.old, c.new].map(h => get(`/blob/${h}`, true)))).map(code)
+    if (!c.ops.length) sec.append(el('div', 'dim', 'no semantic changes'))
+    for (const [group, ops] of Map.groupBy(c.ops, op => op.group)) {
+      sec.append(el('div', 'group', group))
+      for (const op of ops) {
+        const line = mark(op.verb === 'delete' ? old : neu, op.at, op.body.length + 1, op.verb)
+        const from = op.verb === 'move' && op.text.match(/\(from (\d+):/)
+        if (from) mark(old, from[1], 1, op.verb)
+        const row = el('div', 'op')
+        row.append(el('span', 'dim', `${op.at.padStart(8)}  `), verb(op.verb), op.text)
+        row.onclick = () => line?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+        sec.append(row)
+      }
+    }
+    const pair = el('div', 'code')
+    pair.append(old, neu)
+    sec.append(pair)
+    return sec
+  }
+
+  async function show(button, url, s) {
+    const mine = ++seq
+    nav.querySelector('[aria-current]')?.removeAttribute('aria-current')
+    button.setAttribute('aria-current', 'true')
+    const out = [el('h1', '', s ? s.intent ?? '(no intent)' : 'Working changes')]
+    if (s) out.push(el('div', 'dim', `${s.id} · ${ago(s.time)} ago`))
+    for (const k of ['model', 'prompt']) if (s?.[k]) out.push(el('div', 'dim', `${k}: ${s[k]}`))
+    try {
+      const changes = await get(url)
+      if (!changes.length) out.push(el('p', 'dim', 'no changes'))
+      for (const c of changes) out.push(await file(c))
+    } catch (e) {
+      out.push(el('p', 'err', e.message))
+    }
+    if (mine === seq) main.replaceChildren(...out)
+  }
+
+  function item(title, sub, url, s) {
+    const b = el('button')
+    b.append(title, el('div', 'dim', sub))
+    b.onclick = () => show(b, url, s)
+    nav.append(b)
+    return b
+  }
+
+  item(el('strong', '', 'Working changes'), 'your files vs. the last snapshot', '/diff/working').click()
+  get('/log').then(log => {
+    for (const s of log) {
+      const title = el('div')
+      title.append(el('span', 'id', s.id.slice(0, 12)), el('span', 'dim', `  ${ago(s.time)} ago`))
+      item(title, [s.intent ?? '(no intent)', s.model].filter(Boolean).join(' · '), `/diff/${s.id}`, s)
+    }
+  }).catch(e => nav.append(el('p', 'err', e.message)))
+</script>
