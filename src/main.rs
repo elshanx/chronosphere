@@ -1,4 +1,5 @@
 mod diff;
+mod hook;
 mod map;
 mod merge;
 mod refs;
@@ -63,6 +64,11 @@ enum Command {
     },
     #[command(about = "Merge a branch or snapshot into this branch, declaration by declaration")]
     Merge { name: String },
+    #[command(about = "Snapshot each Claude Code edit (reads hook JSON on stdin, never fails)")]
+    Hook {
+        #[arg(long, help = "The model to record")]
+        model: Option<String>,
+    },
     #[command(about = "Browse snapshots and diffs in your browser")]
     Ui {
         #[arg(long, default_value_t = 7700)]
@@ -113,6 +119,9 @@ fn run(cli: Cli) -> Res<()> {
             }
         }
         Command::Merge { name } => println!("{}", merge::merge(&find()?, &name)?),
+        Command::Hook { model } => {
+            let _ = hook::hook(model);
+        }
         Command::Log => report::log(&find()?)?,
         Command::Timewalk { to } => match find()?.timewalk(&to)? {
             Some(id) => println!("snapshot {}", short(&id)),
