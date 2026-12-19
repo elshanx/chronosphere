@@ -40,15 +40,13 @@ pub fn sigs(all: &[Node], src: &str) -> HashMap<usize, (u64, usize)> {
         if n.named_child_count() == 0 {
             src[n.byte_range()].hash(&mut h);
         }
-        for c in n.children(&mut n.walk()) {
-            match sig.get(&c.id()) {
-                Some(&(ch, ct)) => {
-                    ch.hash(&mut h);
-                    height = height.max(ct + 1);
-                }
-                None => c.kind().hash(&mut h),
+        for c in n.named_children(&mut n.walk()) {
+            if let Some(&(ch, ct)) = sig.get(&c.id()) {
+                ch.hash(&mut h);
+                height = height.max(ct + 1);
             }
         }
+        tokens(*n).hash(&mut h);
         sig.insert(n.id(), (h.finish(), height));
     }
     sig
@@ -67,7 +65,7 @@ pub fn snip(n: Node, src: &str) -> String {
 
 pub fn tokens<'t>(n: Node<'t>) -> Vec<&'t str> {
     n.children(&mut n.walk())
-        .filter(|c| !c.is_named())
+        .filter(|c| !c.is_named() && !matches!(c.kind(), ";" | ","))
         .map(|c| c.kind())
         .collect()
 }
@@ -75,4 +73,42 @@ pub fn tokens<'t>(n: Node<'t>) -> Vec<&'t str> {
 pub fn at(n: Node) -> String {
     let p = n.start_position();
     format!("{}:{}", p.row + 1, p.column + 1)
+}
+
+fn word(n: Node) -> Option<&'static str> {
+    match n.kind() {
+        "function_declaration" | "generator_function_declaration" => Some("function"),
+        "class_declaration" | "abstract_class_declaration" => Some("class"),
+        "method_definition" => Some("method"),
+        "interface_declaration" => Some("interface"),
+        "type_alias_declaration" => Some("type"),
+        "enum_declaration" => Some("enum"),
+        "variable_declarator"
+            if n.child_by_field_name("value")
+                .is_some_and(|v| matches!(v.kind(), "arrow_function" | "function_expression")) =>
+        {
+            Some("function")
+        }
+        _ => None,
+    }
+}
+
+pub fn is_owner(n: Node) -> bool {
+    word(n).is_some()
+}
+
+pub fn owner(n: Node, src: &str) -> String {
+    let (mut names, mut kind, mut cur) = (vec![], None, Some(n));
+    while let Some(c) = cur {
+        if let Some(w) = word(c) {
+            kind.get_or_insert(w);
+            names.push(
+                c.child_by_field_name("name")
+                    .map_or("?", |x| &src[x.byte_range()]),
+            );
+        }
+        cur = c.parent();
+    }
+    names.reverse();
+    kind.map_or("top level".into(), |k| format!("{k} {}", names.join(".")))
 }

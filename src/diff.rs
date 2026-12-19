@@ -4,7 +4,7 @@ use tree_sitter::Node;
 
 use crate::{
     map::Map,
-    tree::{at, nodes, snip, tokens},
+    tree::{at, is_owner, nodes, owner, snip, tokens},
 };
 
 fn changed(o: Node, os: &str, n: Node, ns: &str) -> bool {
@@ -67,7 +67,7 @@ fn moves(old: &[Node], m: &Map) -> HashSet<usize> {
     moved
 }
 
-pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<String> {
+pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<(String, String)> {
     let (on, nn) = (nodes(old), nodes(new));
     let m = Map::new(&on, os, &nn, ns);
     let moved = moves(&on, &m);
@@ -86,17 +86,23 @@ pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<String> {
     for n in &nn {
         let Some(&o) = m.n2o.get(&n.id()) else {
             if n.parent().is_none_or(|p| m.n2o.contains_key(&p.id())) {
-                out.push(format!("{} insert {} {}", at(*n), n.kind(), snip(*n, ns)));
+                out.push((
+                    owner(*n, ns),
+                    format!("{} insert {} {}", at(*n), n.kind(), snip(*n, ns)),
+                ));
             }
             continue;
         };
         if moved.contains(&n.id()) {
-            out.push(format!(
-                "{} move {} {} (from {})",
-                at(*n),
-                n.kind(),
-                snip(*n, ns),
-                at(o)
+            out.push((
+                owner(*n, ns),
+                format!(
+                    "{} move {} {} (from {})",
+                    at(*n),
+                    n.kind(),
+                    snip(*n, ns),
+                    at(o)
+                ),
             ));
         }
         if renamed(o, *n) {
@@ -107,21 +113,34 @@ pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<String> {
                 } else {
                     String::new()
                 };
-                out.push(format!("{} rename {} → {}{places}", at(*n), key.0, key.1));
+                out.push((
+                    owner(*n, ns),
+                    format!("{} rename {} → {}{places}", at(*n), key.0, key.1),
+                ));
             }
         } else if changed(o, os, *n, ns) {
-            out.push(format!(
-                "{} update {} {} → {}",
-                at(*n),
-                n.kind(),
-                snip(o, os),
-                snip(*n, ns)
+            out.push((
+                owner(*n, ns),
+                format!(
+                    "{} update {} {} → {}",
+                    at(*n),
+                    n.kind(),
+                    snip(o, os),
+                    snip(*n, ns)
+                ),
             ));
         }
     }
     for o in &on {
         if !m.o2n.contains_key(&o.id()) && o.parent().is_none_or(|p| m.o2n.contains_key(&p.id())) {
-            out.push(format!("{} delete {} {}", at(*o), o.kind(), snip(*o, os)));
+            let group = match o.parent().and_then(|p| m.o2n.get(&p.id())) {
+                Some(&p) if !is_owner(*o) => owner(p, ns),
+                _ => owner(*o, os),
+            };
+            out.push((
+                group,
+                format!("{} delete {} {}", at(*o), o.kind(), snip(*o, os)),
+            ));
         }
     }
     out
@@ -135,6 +154,23 @@ mod tests {
     fn ops(a: &str, b: &str) -> Vec<String> {
         let (ta, tb) = (parse(a, false).unwrap(), parse(b, false).unwrap());
         diff(ta.root_node(), a, tb.root_node(), b)
+            .into_iter()
+            .map(|(_, line)| line)
+            .collect()
+    }
+
+    #[test]
+    fn grouping() {
+        let (a, b) = (
+            "class A { m() { return 1 } } const f = () => 1; let x = 1;",
+            "class A { m() { return 2 } } const f = () => 2; let x = 2;",
+        );
+        let (ta, tb) = (parse(a, false).unwrap(), parse(b, false).unwrap());
+        let groups: Vec<String> = diff(ta.root_node(), a, tb.root_node(), b)
+            .into_iter()
+            .map(|(g, _)| g)
+            .collect();
+        assert_eq!(groups, ["method A.m", "function f", "top level"]);
     }
 
     #[test]

@@ -43,8 +43,22 @@ fn run(cli: Cli) -> Res<()> {
     match cli.command {
         Command::Diff { old, new } => {
             let ((os, ot), (ns, nt)) = (load(&old)?, load(&new)?);
-            for op in diff::diff(ot.root_node(), &os, nt.root_node(), &ns) {
-                println!("{op}");
+            let mut groups: Vec<(String, Vec<String>)> = vec![];
+            for (group, line) in diff::diff(ot.root_node(), &os, nt.root_node(), &ns) {
+                match groups.iter_mut().find(|g| g.0 == group) {
+                    Some(g) => g.1.push(line),
+                    None => groups.push((group, vec![line])),
+                }
+            }
+            println!("{}", new.display());
+            if groups.is_empty() {
+                println!("  no semantic changes");
+            }
+            for (group, lines) in groups {
+                println!("  {group}");
+                for line in lines {
+                    println!("    {line}");
+                }
             }
         }
     }
