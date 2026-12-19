@@ -134,7 +134,7 @@ impl Repo {
     }
 
     pub fn working(&self) -> Res<(Files, Files)> {
-        let head = self.head()?.ok_or("no snapshots yet (run `cs snap`)")?;
+        let head = self.head()?.ok_or("no snapshots yet (run `cs commit`)")?;
         Ok((self.load(&head)?.files, self.scan()?))
     }
 

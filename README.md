@@ -24,7 +24,7 @@ Changes to whitespace, `;` and trailing `,` are ignored. If a file only changed 
 ```bash
 cs diff old.ts new.ts      # semantic diff of two files
 cs init                    # create .chronosphere/ in the current folder
-cs snap -m "add force flag" --model claude-opus-5-5 --prompt "add a force flag to saveUser"
+cs commit -m "add force flag" --model claude-opus-5-5 --prompt "add a force flag to saveUser"
 cs watch                   # snapshot automatically every time a file changes
 cs log                     # snapshots, newest first, with intent, model and prompt
 cs diff                    # last snapshot vs. your files
@@ -33,8 +33,9 @@ cs diff d57f 2860          # two snapshots
 cs diff --json             # any diff above as JSON, for scripts and agents
 cs ui                      # browse snapshots and diffs at http://localhost:7700
 cs timewalk 6e9c           # restore your files to a snapshot or branch
-cs shukuchi -c experiment  # create a branch here and switch to it
-cs shukuchi main           # switch branch (no name: list branches)
+cs branch                  # list branches
+cs switch -c experiment    # create a branch here and switch to it
+cs switch main             # switch branch
 cs merge experiment        # merge a branch, function by function
 cs git import              # copy git history into the branch `git`
 cs git export              # write this branch to the git branch cs-<branch>
@@ -43,11 +44,11 @@ cs push http://host:7800   # send this branch to a hub
 cs pull http://host:7800   # fetch this branch from a hub and merge it
 ```
 
-`timewalk`, `shukuchi` and `merge` first save your unsaved work as an autosave snapshot, so they never lose changes. `timewalk` adds a new snapshot instead of rewriting history. A restore never overwrites an untracked or ignored file.
+`timewalk`, `switch` and `merge` first save your unsaved work as an autosave snapshot, so they never lose changes. `timewalk` adds a new snapshot instead of rewriting history. A restore never overwrites an untracked or ignored file.
 
 ## Merge
 
-`cs merge` splits each file into its top-level declarations and merges them one by one. If you change `f` and an agent changes `g` in the same file, both changes land with no conflict. Only when both sides change the same declaration does `cs` write `<<<<<<<` markers around that declaration. Fix them and run `cs snap` to finish the merge.
+`cs merge` splits each file into its top-level declarations and merges them one by one. If you change `f` and an agent changes `g` in the same file, both changes land with no conflict. Only when both sides change the same declaration does `cs` write `<<<<<<<` markers around that declaration. Fix them and run `cs commit` to finish the merge.
 
 ## Claude Code
 
@@ -73,7 +74,7 @@ The hook never fails and prints nothing. Outside a chronosphere repo it does not
 
 `cs hub` serves the web UI and accepts pushes. It checks that every object and snapshot matches its hash, and it rejects a push that is not a fast-forward. It has no authentication and speaks plain HTTP, so it binds to `127.0.0.1` by default. Put it behind a reverse proxy with TLS and auth before you expose it.
 
-A snapshot stores every file that `.gitignore`, `.git/info/exclude` and your global gitignore do not exclude. Each file is stored once, zstd-compressed, by its BLAKE3 hash in `.chronosphere/objects/`. A snapshot is a JSON file with its parent, time, file hashes, and the optional intent, prompt and model. `cs snap` and `cs watch` skip the snapshot when nothing changed. `cs watch` uses file system events and waits for 300 ms of quiet, so a burst of edits becomes one snapshot.
+A snapshot stores every file that `.gitignore`, `.git/info/exclude` and your global gitignore do not exclude. Each file is stored once, zstd-compressed, by its BLAKE3 hash in `.chronosphere/objects/`. A snapshot is a JSON file with its parent, time, file hashes, and the optional intent, prompt and model. `cs commit` and `cs watch` skip the snapshot when nothing changed. `cs watch` uses file system events and waits for 300 ms of quiet, so a burst of edits becomes one snapshot.
 
 ## How the diff works
 

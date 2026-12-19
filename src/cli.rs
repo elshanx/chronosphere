@@ -26,7 +26,7 @@ pub enum Command {
     #[command(about = "Create a repository in the current folder")]
     Init,
     #[command(about = "Save a snapshot of every file")]
-    Snap(Meta),
+    Commit(Meta),
     #[command(about = "Save a snapshot each time a file changes")]
     Watch(Meta),
     #[command(about = "List snapshots, newest first")]
@@ -42,9 +42,11 @@ pub enum Command {
     },
     #[command(about = "Restore your files to a snapshot or branch, as a new snapshot")]
     Timewalk { to: String },
-    #[command(about = "Switch branch, or list branches with no name")]
-    Shukuchi {
-        name: Option<String>,
+    #[command(about = "List branches")]
+    Branch,
+    #[command(about = "Switch branch")]
+    Switch {
+        name: String,
         #[arg(short, long, help = "Create the branch here first")]
         create: bool,
     },

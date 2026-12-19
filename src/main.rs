@@ -50,7 +50,7 @@ fn run(cli: Cli) -> Res<()> {
             let repo = Repo::init(&std::env::current_dir()?)?;
             println!("created {}", repo.root.join(".chronosphere").display());
         }
-        Command::Snap(meta) => match find()?.snap(snapshot(meta))? {
+        Command::Commit(meta) => match find()?.snap(snapshot(meta))? {
             Some(id) => println!("snapshot {}", short(&id)),
             None => println!("nothing changed"),
         },
@@ -78,18 +78,15 @@ fn run(cli: Cli) -> Res<()> {
             Some(id) => println!("snapshot {}", short(&id)),
             None => println!("already there"),
         },
-        Command::Shukuchi { name: None, .. } => {
+        Command::Branch => {
             let repo = find()?;
             let current = repo.branch()?;
             for b in repo.branches()? {
                 println!("{} {b}", if b == current { "*" } else { " " });
             }
         }
-        Command::Shukuchi {
-            name: Some(name),
-            create,
-        } => {
-            find()?.shukuchi(&name, create)?;
+        Command::Switch { name, create } => {
+            find()?.switch(&name, create)?;
             println!("on {name}");
         }
         Command::Diff {

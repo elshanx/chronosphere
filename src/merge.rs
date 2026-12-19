@@ -146,7 +146,7 @@ pub fn merge(repo: &Repo, name: &str) -> Res<String> {
         return Ok(format!("merged {}", short(name)));
     }
     Ok(format!(
-        "conflicts in:\n  {}\nfix the <<<<<<< markers, then run `cs snap`",
+        "conflicts in:\n  {}\nfix the <<<<<<< markers, then run `cs commit`",
         conflicts.join("\n  ")
     ))
 }

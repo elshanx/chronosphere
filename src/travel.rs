@@ -31,7 +31,7 @@ impl Repo {
         };
         let changed = files.iter().filter(|(p, h)| before.get(*p) != Some(*h));
         if let Some((p, _)) = changed.into_iter().find(|(_, h)| marked(h)) {
-            return Err(format!("{p} still has conflict markers; fix them, then snap").into());
+            return Err(format!("{p} still has conflict markers; fix them, then commit").into());
         }
         Ok(())
     }
@@ -78,7 +78,7 @@ impl Repo {
         })
     }
 
-    pub fn shukuchi(&self, name: &str, create: bool) -> Res<()> {
+    pub fn switch(&self, name: &str, create: bool) -> Res<()> {
         let current = self.branch()?;
         match (self.tip(name)?.is_some(), create) {
             _ if name == current => return Err(format!("already on {name}").into()),
@@ -86,7 +86,7 @@ impl Repo {
             (false, false) => return Err(format!("no branch {name} (use -c to create it)").into()),
             _ => {}
         }
-        self.autosave(&format!("shukuchi to {name}"))?;
+        self.autosave(&format!("switch to {name}"))?;
         let head = self.head()?;
         if let Some(id) = &head {
             self.set_tip(&current, id)?;

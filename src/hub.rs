@@ -59,7 +59,7 @@ fn walk(
 
 pub fn push(repo: &Repo, url: &str) -> Res<String> {
     let branch = repo.branch()?;
-    let tip = repo.head()?.ok_or("no snapshots yet (run `cs snap`)")?;
+    let tip = repo.head()?.ok_or("no snapshots yet (run `cs commit`)")?;
     let order = walk(
         &tip,
         |id| Ok(call("HEAD", url, &format!("snapshots/{id}"), &[])?.0 == 200),
