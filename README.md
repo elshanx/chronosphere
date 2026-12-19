@@ -2,28 +2,55 @@
 
 A version control system for AI engineering, written in Rust. The command is `cs`.
 
-Git compares files line by line. When an agent renames a function used in 14 places, Git shows 14 changed lines plus every reformatted line around them. chronosphere parses both versions into syntax trees and reports the change itself:
+Git compares files line by line. When an agent renames a function and moves another one, Git shows every touched line and leaves you to work out what happened. `cs` parses both versions into syntax trees and reports the change itself, grouped by the function or class that holds it:
 
 ```
-src/user.ts
-  moved    fn validateEmail   line 12 → line 88
-  renamed  getUser → fetchUser (3 call sites)
-  changed  fn saveUser: added param `force: boolean`
-  ignored  formatting only (22 lines)
+$ cs diff examples/before.ts examples/after.ts
+examples/after.ts
+  function fetchUser
+      3:17 rename getUser → fetchUser (2 places)
+  function saveUser
+      7:38 insert required_parameter force: boolean
+       8:7 insert binary_expression !force && !validateEmail(user.email)
+      8:17 move   unary_expression !validateEmail(user.email) (from 12:7)
+  function validateEmail
+      14:1 move   function_declaration function validateEmail(email: string) { (from 3:1)
 ```
 
-That output is the goal. The project is at a very early stage, and today `cs` only has a CLI skeleton.
+Changes to whitespace, `;` and trailing `,` are ignored. If a file only changed its formatting, `cs` says `no semantic changes`. TypeScript and TSX are supported so far. Other files show as `added`, `deleted` or `changed`.
 
-## Plans
+## Usage
 
-Semantic diff comes first. It uses [tree-sitter](https://tree-sitter.github.io/) to parse files and a GumTree style algorithm to match nodes between versions, then prints inserts, deletes, updates, moves and renames. TypeScript is the first supported language.
+```bash
+cs diff old.ts new.ts      # semantic diff of two files
+cs init                    # create .chronosphere/ in the current folder
+cs snap -m "add force flag" --model claude-opus-5-5 --prompt "add a force flag to saveUser"
+cs watch                   # snapshot automatically every time a file changes
+cs log                     # snapshots, newest first, with intent, model and prompt
+cs diff                    # last snapshot vs. your files
+cs diff 6e9c               # one snapshot vs. its parent (any unique id prefix)
+cs diff d57f 2860          # two snapshots
+```
 
-After that:
+A snapshot stores every file that `.gitignore`, `.git/info/exclude` and your global gitignore do not exclude. Each file is stored once by its BLAKE3 hash in `.chronosphere/objects/`. A snapshot is a JSON file with its parent, time, file hashes, and the optional intent, prompt and model. `cs snap` and `cs watch` skip the snapshot when nothing changed.
 
-- Automatic snapshots of every edit, so agents and humans do not have to decide when to commit.
-- The prompt, model, plan and test results stored with each change, so history records why code changed.
-- An operation log that can undo any step, merges and rebases included.
-- Separate lanes for agents that work in parallel, with conflicts stored as data.
+## How the diff works
+
+1. tree-sitter parses both versions.
+2. Identical subtrees match by hash, the tallest first.
+3. A changed node pairs with the node that holds most of its matched children, if at least half of their tokens are the same or the two have the same shape.
+4. Unpaired children of paired nodes pair by kind.
+5. What is left becomes `update`, `insert`, `delete`, `move` and `rename`.
+
+This follows the GumTree algorithm by Falleri et al.
+
+## Not built yet
+
+- Restore a snapshot into the working folder.
+- Branches and merges.
+- Languages other than TypeScript.
+- Git import and export.
+- Compression of stored files.
 
 ## Prior art
 
@@ -41,7 +68,8 @@ cargo build --release
 During development:
 
 ```bash
-cargo run -- diff old.ts new.ts
+cargo run -- diff examples/before.ts examples/after.ts
+cargo test
 ```
 
 ## License
