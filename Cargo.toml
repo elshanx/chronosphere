@@ -7,6 +7,8 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/elshanx/chronosphere"
 
 [dependencies]
+anstream = "1.0.1"
+anstyle = "1.0.15"
 clap = { version = "4.6.10", features = ["derive"] }
 tree-sitter = "0.27.3"
 tree-sitter-typescript = "0.23.2"

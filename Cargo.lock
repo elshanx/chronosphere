@@ -75,6 +75,8 @@ dependencies = [
 name = "chronosphere"
 version = "0.1.0"
 dependencies = [
+ "anstream",
+ "anstyle",
  "clap",
  "tree-sitter",
  "tree-sitter-typescript",

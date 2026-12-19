@@ -67,7 +67,9 @@ fn moves(old: &[Node], m: &Map) -> HashSet<usize> {
     moved
 }
 
-pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<(String, String)> {
+pub type Op = (String, String, &'static str, String);
+
+pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<Op> {
     let (on, nn) = (nodes(old), nodes(new));
     let m = Map::new(&on, os, &nn, ns);
     let moved = moves(&on, &m);
@@ -88,7 +90,9 @@ pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<(String, String)> {
             if n.parent().is_none_or(|p| m.n2o.contains_key(&p.id())) {
                 out.push((
                     owner(*n, ns),
-                    format!("{} insert {} {}", at(*n), n.kind(), snip(*n, ns)),
+                    at(*n),
+                    "insert",
+                    format!("{} {}", n.kind(), snip(*n, ns)),
                 ));
             }
             continue;
@@ -96,13 +100,9 @@ pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<(String, String)> {
         if moved.contains(&n.id()) {
             out.push((
                 owner(*n, ns),
-                format!(
-                    "{} move {} {} (from {})",
-                    at(*n),
-                    n.kind(),
-                    snip(*n, ns),
-                    at(o)
-                ),
+                at(*n),
+                "move",
+                format!("{} {} (from {})", n.kind(), snip(*n, ns), at(o)),
             ));
         }
         if renamed(o, *n) {
@@ -115,19 +115,17 @@ pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<(String, String)> {
                 };
                 out.push((
                     owner(*n, ns),
-                    format!("{} rename {} → {}{places}", at(*n), key.0, key.1),
+                    at(*n),
+                    "rename",
+                    format!("{} → {}{places}", key.0, key.1),
                 ));
             }
         } else if changed(o, os, *n, ns) {
             out.push((
                 owner(*n, ns),
-                format!(
-                    "{} update {} {} → {}",
-                    at(*n),
-                    n.kind(),
-                    snip(o, os),
-                    snip(*n, ns)
-                ),
+                at(*n),
+                "update",
+                format!("{} {} → {}", n.kind(), snip(o, os), snip(*n, ns)),
             ));
         }
     }
@@ -139,7 +137,9 @@ pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<(String, String)> {
             };
             out.push((
                 group,
-                format!("{} delete {} {}", at(*o), o.kind(), snip(*o, os)),
+                at(*o),
+                "delete",
+                format!("{} {}", o.kind(), snip(*o, os)),
             ));
         }
     }
@@ -155,7 +155,7 @@ mod tests {
         let (ta, tb) = (parse(a, false).unwrap(), parse(b, false).unwrap());
         diff(ta.root_node(), a, tb.root_node(), b)
             .into_iter()
-            .map(|(_, line)| line)
+            .map(|(_, at, verb, text)| format!("{at} {verb} {text}"))
             .collect()
     }
 
@@ -168,7 +168,7 @@ mod tests {
         let (ta, tb) = (parse(a, false).unwrap(), parse(b, false).unwrap());
         let groups: Vec<String> = diff(ta.root_node(), a, tb.root_node(), b)
             .into_iter()
-            .map(|(g, _)| g)
+            .map(|op| op.0)
             .collect();
         assert_eq!(groups, ["method A.m", "function f", "top level"]);
     }

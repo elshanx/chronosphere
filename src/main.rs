@@ -9,6 +9,8 @@ use std::{
     process::ExitCode,
 };
 
+use anstream::println;
+use anstyle::{AnsiColor, Style};
 use clap::{Parser, Subcommand};
 use tree_sitter::Tree;
 
@@ -43,21 +45,31 @@ fn run(cli: Cli) -> Res<()> {
     match cli.command {
         Command::Diff { old, new } => {
             let ((os, ot), (ns, nt)) = (load(&old)?, load(&new)?);
-            let mut groups: Vec<(String, Vec<String>)> = vec![];
-            for (group, line) in diff::diff(ot.root_node(), &os, nt.root_node(), &ns) {
-                match groups.iter_mut().find(|g| g.0 == group) {
-                    Some(g) => g.1.push(line),
-                    None => groups.push((group, vec![line])),
+            let mut groups: Vec<(String, Vec<diff::Op>)> = vec![];
+            for op in diff::diff(ot.root_node(), &os, nt.root_node(), &ns) {
+                match groups.iter_mut().find(|g| g.0 == op.0) {
+                    Some(g) => g.1.push(op),
+                    None => groups.push((op.0.clone(), vec![op])),
                 }
             }
-            println!("{}", new.display());
+            let bold = Style::new().bold();
+            let dim = Style::new().dimmed();
+            println!("{bold}{}{bold:#}", new.display());
             if groups.is_empty() {
-                println!("  no semantic changes");
+                println!("  {dim}no semantic changes{dim:#}");
             }
-            for (group, lines) in groups {
-                println!("  {group}");
-                for line in lines {
-                    println!("    {line}");
+            for (group, ops) in groups {
+                println!("  {bold}{group}{bold:#}");
+                for (_, at, verb, text) in ops {
+                    let color = match verb {
+                        "insert" => AnsiColor::Green,
+                        "delete" => AnsiColor::Red,
+                        "move" => AnsiColor::Blue,
+                        "rename" => AnsiColor::Cyan,
+                        _ => AnsiColor::Yellow,
+                    };
+                    let paint = Style::new().fg_color(Some(color.into())).bold();
+                    println!("    {dim}{at:>6}{dim:#} {paint}{verb:<6}{paint:#} {text}");
                 }
             }
         }
