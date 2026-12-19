@@ -95,15 +95,14 @@ fn run(cli: Cli) -> Res<()> {
             json,
         } if Path::new(&a).is_file() => {
             let read = |p: &str| fs::read(p).map_err(|e| format!("{p}: {e}"));
-            let ops =
-                changes::file_diff(&b, &read(&a)?, &read(&b)?).map_err(|e| format!("{b}: {e}"))?;
+            let (note, ops) = changes::file_change(&b, &read(&a)?, &read(&b)?);
             let change = Change {
                 path: b,
                 status: "changed",
-                note: String::new(),
+                note,
                 old: None,
                 new: None,
-                ops: Some(ops),
+                ops,
             };
             report::show(json, &[change])?;
         }

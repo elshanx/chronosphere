@@ -1,4 +1,4 @@
-use crate::{diff::diff, merge::merge_text, tree::parse};
+use crate::{changes::file_change, diff::diff, merge::merge_text, tree::parse};
 
 fn ops(a: &str, b: &str) -> Vec<String> {
     let (ta, tb) = (parse(a, "a.ts").unwrap(), parse(b, "a.ts").unwrap());
@@ -103,4 +103,15 @@ fn merging() {
                 "<<<<<<< ours\nfunction f() { return 2 }\n=======\nfunction f() { return 9 }"
             )
     );
+}
+
+#[test]
+fn lines() {
+    let old = "# a\n\nx\ny\n\nz\n";
+    let new = "# a\n\nx\nY\nw\n\nz\nend\n";
+    let (_, ops) = file_change("r.md", old.as_bytes(), new.as_bytes());
+    let got: Vec<String> = (ops.unwrap_or_default().iter())
+        .map(|o| format!("{} {} {} {}", o.verb, o.at, o.text, o.body.join("|")))
+        .collect();
+    assert_eq!(got, ["delete 4:1 y ", "insert 4:1 Y w", "insert 8:1 end "]);
 }

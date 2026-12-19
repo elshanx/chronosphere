@@ -15,7 +15,7 @@ fn changed(o: Node, os: &str, n: Node, ns: &str) -> bool {
     }
 }
 
-fn stable(pos: &[usize]) -> Vec<bool> {
+pub fn stable(pos: &[usize]) -> Vec<bool> {
     let (mut tails, mut prev): (Vec<usize>, Vec<Option<usize>>) = (vec![], vec![None; pos.len()]);
     for (i, &p) in pos.iter().enumerate() {
         let at = tails.partition_point(|&t| pos[t] < p);
