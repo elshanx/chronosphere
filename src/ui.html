@@ -28,10 +28,10 @@
   .verb { font-weight: 700 }
   .code { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px }
   .code:has(> :only-child) { grid-template-columns: 1fr }
-  pre { margin: 0; min-width: 0; overflow: auto; max-height: 70vh; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font: 12.5px/1.6 var(--mono) }
-  pre div { white-space: pre; padding-right: 12px }
+  pre { margin: 0; min-width: 0; overflow: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font: 12.5px/1.6 var(--mono) }
+  pre div { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 12px 0 5em; text-indent: -5em }
   pre div::before { content: attr(data-n); display: inline-block; width: 4em; padding-right: 1em; text-align: right; color: var(--dim) }
-  pre .fold { color: var(--dim); background: var(--line); cursor: pointer; padding-left: 5em }
+  pre .fold { color: var(--dim); background: var(--line); cursor: pointer; text-indent: 0 }
   pre .fold::before { content: none }
   pre .hl { background: color-mix(in srgb, var(--c) 18%, transparent); box-shadow: inset 3px 0 var(--c) }
 </style>
@@ -161,4 +161,5 @@
       item(title, [s.intent ?? '(no intent)', s.model].filter(Boolean).join(' · '), `/diff/${s.id}`, s)
     }
   }).catch(e => nav.append(el('p', 'err', e.message)))
+  get('/boot', true).then(boot => setInterval(() => get('/boot', true).then(b => b !== boot && location.reload(), () => {}), 1000))
 </script>

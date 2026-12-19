@@ -81,6 +81,8 @@ pub fn serve(repo: &Repo, addr: &str, hub: bool, handle: Handler) -> Res<()> {
         true => format!("hub at http://{bound}, no authentication"),
     };
     println!("chronosphere {shown} (Ctrl-C to stop)");
+    #[cfg(unix)]
+    crate::auto::restart_on_rebuild()?;
     for stream in listener.incoming() {
         let (repo, stream) = (
             Repo {

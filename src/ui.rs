@@ -1,4 +1,4 @@
-use std::fs;
+use std::{fs, sync::LazyLock, time::SystemTime};
 
 use serde_json::{Value, json};
 
@@ -14,6 +14,7 @@ use crate::{
 };
 
 const PAGE: &str = include_str!("ui.html");
+static BOOT: LazyLock<String> = LazyLock::new(|| format!("{:?}", SystemTime::now()));
 
 fn data(v: Value) -> Res<Reply> {
     Ok((200, "application/json", v.to_string().into_bytes()))
@@ -22,6 +23,9 @@ fn data(v: Value) -> Res<Reply> {
 fn page(repo: &Repo, path: &str) -> Res<Reply> {
     if path == "/" {
         return Ok((200, "text/html; charset=utf-8", PAGE.into()));
+    }
+    if path == "/boot" {
+        return Ok((200, "text/plain", BOOT.as_bytes().to_vec()));
     }
     if path == "/log" {
         let log: Vec<Value> = repo
