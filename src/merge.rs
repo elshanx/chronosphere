@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::{
     Res,
-    store::{Files, Repo},
+    store::{Files, Repo, short},
     tree::{is_owner, nodes, owner, parse},
 };
 
@@ -98,7 +98,11 @@ fn base(repo: &Repo, ours: &str, theirs: &str) -> Res<Option<String>> {
 pub fn merge(repo: &Repo, name: &str) -> Res<String> {
     let theirs = repo.resolve(name)?;
     repo.autosave(&format!("merge {name}"))?;
-    let ours = repo.head()?.ok_or("no snapshots yet (run `cs snap`)")?;
+    let Some(ours) = repo.head()? else {
+        repo.checkout(&repo.load(&theirs)?.files)?;
+        repo.set_head(&theirs)?;
+        return Ok(format!("fast-forward to {}", short(name)));
+    };
     let base = base(repo, &ours, &theirs)?;
     if base.as_deref() == Some(&theirs) {
         return Ok("already up to date".into());
@@ -106,7 +110,7 @@ pub fn merge(repo: &Repo, name: &str) -> Res<String> {
     if base.as_deref() == Some(&ours) {
         repo.checkout(&repo.load(&theirs)?.files)?;
         repo.set_head(&theirs)?;
-        return Ok(format!("fast-forward to {name}"));
+        return Ok(format!("fast-forward to {}", short(name)));
     }
     let bf = base.map_or(Ok(Files::new()), |b| repo.load(&b).map(|s| s.files))?;
     let (of, tf) = (repo.load(&ours)?.files, repo.load(&theirs)?.files);
@@ -152,7 +156,7 @@ pub fn merge(repo: &Repo, name: &str) -> Res<String> {
             intent: Some(format!("merge {name}")),
             ..Default::default()
         })?;
-        return Ok(format!("merged {name}"));
+        return Ok(format!("merged {}", short(name)));
     }
     Ok(format!(
         "conflicts in:\n  {}\nfix the <<<<<<< markers, then run `cs snap`",

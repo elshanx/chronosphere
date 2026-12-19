@@ -1,6 +1,8 @@
 mod auto;
 mod diff;
 mod git;
+mod http;
+mod hub;
 mod map;
 mod merge;
 mod refs;
@@ -77,6 +79,15 @@ enum Command {
         #[arg(value_parser = ["import", "export"])]
         action: String,
     },
+    #[command(about = "Serve this repo as a hub that accepts pushes")]
+    Hub {
+        #[arg(long, default_value = "127.0.0.1:7800")]
+        addr: String,
+    },
+    #[command(about = "Send this branch to a hub, e.g. http://127.0.0.1:7800")]
+    Push { url: String },
+    #[command(about = "Fetch this branch from a hub and merge it")]
+    Pull { url: String },
     #[command(about = "Browse snapshots and diffs in your browser")]
     Ui {
         #[arg(long, default_value_t = 7700)]
@@ -130,6 +141,9 @@ fn run(cli: Cli) -> Res<()> {
             ),
             _ => println!("{}", git::export(&find()?)?),
         },
+        Command::Hub { addr } => ui::hub(&find()?, &addr)?,
+        Command::Push { url } => println!("{}", hub::push(&find()?, &url)?),
+        Command::Pull { url } => println!("{}", hub::pull(&find()?, &url)?),
         Command::Log => report::log(&find()?)?,
         Command::Timewalk { to } => match find()?.timewalk(&to)? {
             Some(id) => println!("snapshot {}", short(&id)),

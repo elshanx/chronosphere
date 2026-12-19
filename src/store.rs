@@ -159,10 +159,10 @@ impl Repo {
 
     pub fn snap(&self, meta: Snapshot) -> Res<Option<String>> {
         let (parent, merged, files) = (self.head()?, self.read("MERGE")?, self.scan()?);
-        if let Some(p) = &parent
-            && merged.is_none()
-            && self.load(p)?.files == files
-        {
+        let before = parent
+            .as_deref()
+            .map_or(Ok(Files::new()), |p| self.load(p).map(|s| s.files))?;
+        if merged.is_none() && before == files {
             return Ok(None);
         }
         let time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();

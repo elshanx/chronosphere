@@ -20,7 +20,7 @@ pub fn valid(name: &str) -> Res<&str> {
     }
 }
 
-fn is_id(s: &str) -> bool {
+pub fn is_id(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
