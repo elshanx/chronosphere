@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::{
     Res,
-    store::{Files, Repo, Snapshot},
+    store::{Files, Repo, Snapshot, short},
     tree::Op,
 };
 
@@ -100,12 +100,27 @@ fn age(time: u64) -> String {
     }
 }
 
+pub fn log(repo: &Repo) -> Res<()> {
+    for (id, s) in repo.history()? {
+        let old = repo.parent_files(&s)?;
+        let added = s.files.keys().filter(|p| !old.contains_key(*p)).count();
+        let deleted = old.keys().filter(|p| !s.files.contains_key(*p)).count();
+        let changed = s
+            .files
+            .iter()
+            .filter(|(p, h)| old.get(*p).is_some_and(|o| o != *h))
+            .count();
+        snapshot(&id, &s, &format!("  +{added} ~{changed} -{deleted}"));
+    }
+    Ok(())
+}
+
 pub fn snapshot(id: &str, s: &Snapshot, summary: &str) {
     let (id_style, dim) = (paint(AnsiColor::Yellow), Style::new().dimmed());
     let intent = s.intent.as_deref().unwrap_or("(no intent)");
     println!(
         "{id_style}{}{id_style:#} {dim}{:>7}{dim:#} {intent}{dim}{summary}{dim:#}",
-        id.get(..12).unwrap_or(id),
+        short(id),
         age(s.time)
     );
     for (label, value) in [("model", &s.model), ("prompt", &s.prompt)] {
@@ -117,7 +132,7 @@ pub fn snapshot(id: &str, s: &Snapshot, summary: &str) {
 
 fn parse_file(path: &str, bytes: &[u8]) -> Res<(String, tree_sitter::Tree)> {
     let src = String::from_utf8(bytes.to_vec())?;
-    let tree = crate::tree::parse(&src, path.ends_with(".tsx"))?;
+    let tree = crate::tree::parse(&src, path)?;
     Ok((src, tree))
 }
 
@@ -138,7 +153,7 @@ pub fn changes(repo: &Repo, old: &Files, new: &Files) -> Res<Vec<Change>> {
             _ => ("changed", String::new(), None),
         };
         if let (Some(a), Some(b)) = (a, b)
-            && [".ts", ".tsx"].iter().any(|e| path.ends_with(e))
+            && crate::tree::language(path).is_some()
         {
             match file_diff(path, &repo.blob(a)?, &repo.blob(b)?) {
                 Ok(found) => ops = Some(found),

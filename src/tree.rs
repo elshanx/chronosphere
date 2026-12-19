@@ -4,18 +4,23 @@ use std::{
 };
 
 use serde::Serialize;
-use tree_sitter::{Node, Tree};
+use tree_sitter::{Language, Node, Tree};
 
 use crate::Res;
 
-pub fn parse(src: &str, tsx: bool) -> Res<Tree> {
-    let lang = if tsx {
-        tree_sitter_typescript::LANGUAGE_TSX
-    } else {
-        tree_sitter_typescript::LANGUAGE_TYPESCRIPT
-    };
+pub fn language(path: &str) -> Option<Language> {
+    let ext = path.rsplit_once('.')?.1;
+    Some(match ext {
+        "ts" | "mts" | "cts" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+        "tsx" => tree_sitter_typescript::LANGUAGE_TSX.into(),
+        _ => return None,
+    })
+}
+
+pub fn parse(src: &str, path: &str) -> Res<Tree> {
+    let lang = language(path).ok_or("no parser for this file type")?;
     let mut parser = tree_sitter::Parser::new();
-    parser.set_language(&lang.into())?;
+    parser.set_language(&lang)?;
     let tree = parser.parse(src, None).ok_or("parser cancelled")?;
     if tree.root_node().has_error() {
         return Err("syntax error".into());

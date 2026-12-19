@@ -157,7 +157,7 @@ mod tests {
     use crate::tree::parse;
 
     fn ops(a: &str, b: &str) -> Vec<String> {
-        let (ta, tb) = (parse(a, false).unwrap(), parse(b, false).unwrap());
+        let (ta, tb) = (parse(a, "a.ts").unwrap(), parse(b, "a.ts").unwrap());
         diff(ta.root_node(), a, tb.root_node(), b)
             .into_iter()
             .map(|op| format!("{} {} {}", op.at, op.verb, op.text))
@@ -170,7 +170,7 @@ mod tests {
             "class A { m() { return 1 } } const f = () => 1; let x = 1;",
             "class A { m() { return 2 } } const f = () => 2; let x = 2;",
         );
-        let (ta, tb) = (parse(a, false).unwrap(), parse(b, false).unwrap());
+        let (ta, tb) = (parse(a, "a.ts").unwrap(), parse(b, "a.ts").unwrap());
         let groups: Vec<String> = diff(ta.root_node(), a, tb.root_node(), b)
             .into_iter()
             .map(|op| op.group)

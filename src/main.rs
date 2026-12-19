@@ -1,5 +1,7 @@
 mod diff;
 mod map;
+mod merge;
+mod refs;
 mod report;
 mod store;
 mod tree;
@@ -9,7 +11,7 @@ use std::{error::Error, fs, path::Path, process::ExitCode, thread::sleep, time::
 
 use clap::{Args, Parser, Subcommand};
 use report::Change;
-use store::{Repo, Snapshot};
+use store::{Repo, Snapshot, short};
 
 #[derive(Parser)]
 #[command(
@@ -51,6 +53,16 @@ enum Command {
         #[arg(long, help = "Print changes as JSON")]
         json: bool,
     },
+    #[command(about = "Restore your files to a snapshot or branch, as a new snapshot")]
+    Timewalk { to: String },
+    #[command(about = "Switch branch, or list branches with no name")]
+    Shukuchi {
+        name: Option<String>,
+        #[arg(short, long, help = "Create the branch here first")]
+        create: bool,
+    },
+    #[command(about = "Merge a branch or snapshot into this branch, declaration by declaration")]
+    Merge { name: String },
     #[command(about = "Browse snapshots and diffs in your browser")]
     Ui {
         #[arg(long, default_value_t = 7700)]
@@ -74,18 +86,22 @@ fn snap(repo: &Repo, meta: Meta) -> Res<Option<String>> {
     })
 }
 
+fn find() -> Res<Repo> {
+    Repo::find(&std::env::current_dir()?)
+}
+
 fn run(cli: Cli) -> Res<()> {
     match cli.command {
         Command::Init => {
             let repo = Repo::init(&std::env::current_dir()?)?;
             println!("created {}", repo.root.join(".chronosphere").display());
         }
-        Command::Snap(meta) => match snap(&Repo::find()?, meta)? {
-            Some(id) => println!("snapshot {}", &id[..12]),
+        Command::Snap(meta) => match snap(&find()?, meta)? {
+            Some(id) => println!("snapshot {}", short(&id)),
             None => println!("nothing changed"),
         },
         Command::Watch(meta) => {
-            let repo = Repo::find()?;
+            let repo = find()?;
             println!("watching {} (Ctrl-C to stop)", repo.root.display());
             loop {
                 match snap(&repo, meta.clone()) {
@@ -96,19 +112,25 @@ fn run(cli: Cli) -> Res<()> {
                 sleep(Duration::from_secs(1));
             }
         }
-        Command::Log => {
-            let repo = Repo::find()?;
-            for (id, s) in repo.history()? {
-                let old = repo.parent_files(&s)?;
-                let added = s.files.keys().filter(|p| !old.contains_key(*p)).count();
-                let deleted = old.keys().filter(|p| !s.files.contains_key(*p)).count();
-                let changed = s
-                    .files
-                    .iter()
-                    .filter(|(p, h)| old.get(*p).is_some_and(|o| o != *h))
-                    .count();
-                report::snapshot(&id, &s, &format!("  +{added} ~{changed} -{deleted}"));
+        Command::Merge { name } => println!("{}", merge::merge(&find()?, &name)?),
+        Command::Log => report::log(&find()?)?,
+        Command::Timewalk { to } => match find()?.timewalk(&to)? {
+            Some(id) => println!("snapshot {}", short(&id)),
+            None => println!("already there"),
+        },
+        Command::Shukuchi { name: None, .. } => {
+            let repo = find()?;
+            let current = repo.branch()?;
+            for b in repo.branches()? {
+                println!("{} {b}", if b == current { "*" } else { " " });
             }
+        }
+        Command::Shukuchi {
+            name: Some(name),
+            create,
+        } => {
+            find()?.shukuchi(&name, create)?;
+            println!("on {name}");
         }
         Command::Diff {
             from: Some(a),
@@ -129,7 +151,7 @@ fn run(cli: Cli) -> Res<()> {
             report::show(json, &[change])?;
         }
         Command::Diff { from, to, json } => {
-            let repo = Repo::find()?;
+            let repo = find()?;
             let (old, new) = match (from, to) {
                 (Some(a), Some(b)) => (
                     repo.load(&repo.resolve(&a)?)?.files,
@@ -147,7 +169,7 @@ fn run(cli: Cli) -> Res<()> {
             };
             report::show(json, &report::changes(&repo, &old, &new)?)?;
         }
-        Command::Ui { port } => ui::run(&Repo::find()?, port)?,
+        Command::Ui { port } => ui::run(&find()?, port)?,
     }
     Ok(())
 }
