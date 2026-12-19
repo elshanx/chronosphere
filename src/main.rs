@@ -1,4 +1,5 @@
 mod diff;
+mod map;
 mod tree;
 
 use std::{

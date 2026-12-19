@@ -1,101 +1,11 @@
-use std::{cmp::Reverse, collections::HashMap};
+use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
-use crate::tree::{at, nodes, sigs, snip, tokens};
-
-#[derive(Default)]
-struct Map<'a, 'b> {
-    o2n: HashMap<usize, Node<'b>>,
-    n2o: HashMap<usize, Node<'a>>,
-}
-
-impl<'a, 'b> Map<'a, 'b> {
-    fn link(&mut self, o: Node<'a>, n: Node<'b>) {
-        self.o2n.insert(o.id(), n);
-        self.n2o.insert(n.id(), o);
-    }
-
-    fn new(old: &[Node<'a>], os: &str, new: &[Node<'b>], ns: &str) -> Self {
-        let (so, sn) = (sigs(old, os), sigs(new, ns));
-        let mut pool: HashMap<u64, Vec<Node<'a>>> = HashMap::new();
-        for o in old {
-            pool.entry(so[&o.id()].0).or_default().push(*o);
-        }
-        let mut order = new.to_vec();
-        order.sort_by_key(|n| Reverse(sn[&n.id()].1));
-        let mut m = Self::default();
-        for n in order.into_iter().take_while(|n| sn[&n.id()].1 > 1) {
-            if m.n2o.contains_key(&n.id()) {
-                continue;
-            }
-            let hit = pool
-                .get(&sn[&n.id()].0)
-                .and_then(|c| c.iter().find(|o| !m.o2n.contains_key(&o.id())));
-            if let Some(&o) = hit {
-                for (a, b) in nodes(o).into_iter().zip(nodes(n)) {
-                    m.link(a, b);
-                }
-            }
-        }
-        for o in old.iter().rev().filter(|o| o.named_child_count() > 0) {
-            if m.o2n.contains_key(&o.id()) {
-                continue;
-            }
-            let mut votes: HashMap<usize, (Node<'b>, usize)> = HashMap::new();
-            for d in nodes(*o).into_iter().skip(1) {
-                let mut up = m.o2n.get(&d.id()).and_then(|p| p.parent());
-                while let Some(p) = up {
-                    if p.kind() == o.kind() && !m.n2o.contains_key(&p.id()) {
-                        votes.entry(p.id()).or_insert((p, 0)).1 += 1;
-                    }
-                    up = p.parent();
-                }
-            }
-            if let Some((n, _)) = votes
-                .into_values()
-                .max_by_key(|(n, c)| (*c, Reverse(n.start_byte())))
-            {
-                m.link(*o, n);
-            }
-        }
-        if let (Some(&o), Some(&n)) = (old.first(), new.first())
-            && o.kind() == n.kind()
-            && !m.o2n.contains_key(&o.id())
-            && !m.n2o.contains_key(&n.id())
-        {
-            m.link(o, n);
-        }
-        for o in old {
-            let Some(&n) = m.o2n.get(&o.id()) else {
-                continue;
-            };
-            let kids: Vec<_> = n.named_children(&mut n.walk()).collect();
-            for same in [true, false] {
-                for c in o.named_children(&mut o.walk()) {
-                    let free = kids.iter().find(|k| {
-                        !m.n2o.contains_key(&k.id())
-                            && if same {
-                                so[&c.id()].0 == sn[&k.id()].0
-                            } else {
-                                k.kind() == c.kind()
-                            }
-                    });
-                    if let (false, Some(&k)) = (m.o2n.contains_key(&c.id()), free) {
-                        if same {
-                            for (a, b) in nodes(c).into_iter().zip(nodes(k)) {
-                                m.link(a, b);
-                            }
-                        } else {
-                            m.link(c, k);
-                        }
-                    }
-                }
-            }
-        }
-        m
-    }
-}
+use crate::{
+    map::Map,
+    tree::{at, nodes, snip, tokens},
+};
 
 fn changed(o: Node, os: &str, n: Node, ns: &str) -> bool {
     match (o.named_child_count(), n.named_child_count()) {
@@ -104,23 +14,109 @@ fn changed(o: Node, os: &str, n: Node, ns: &str) -> bool {
     }
 }
 
+fn stable(pos: &[usize]) -> Vec<bool> {
+    let (mut len, mut prev) = (vec![1; pos.len()], vec![None; pos.len()]);
+    for i in 0..pos.len() {
+        for j in 0..i {
+            if pos[j] < pos[i] && len[j] + 1 > len[i] {
+                (len[i], prev[i]) = (len[j] + 1, Some(j));
+            }
+        }
+    }
+    let mut keep = vec![false; pos.len()];
+    let mut i = (0..pos.len()).max_by_key(|&i| len[i]);
+    while let Some(k) = i {
+        keep[k] = true;
+        i = prev[k];
+    }
+    keep
+}
+
+fn moves(old: &[Node], m: &Map) -> HashSet<usize> {
+    let mut moved = HashSet::new();
+    for o in old {
+        let Some(&n) = m.o2n.get(&o.id()) else {
+            continue;
+        };
+        if let (Some(op), Some(np)) = (o.parent(), n.parent())
+            && m.o2n.get(&op.id()).map(|p| p.id()) != Some(np.id())
+        {
+            moved.insert(n.id());
+        }
+        let slot: HashMap<usize, usize> = n
+            .named_children(&mut n.walk())
+            .enumerate()
+            .map(|(i, k)| (k.id(), i))
+            .collect();
+        let kids: Vec<(usize, usize)> = o
+            .named_children(&mut o.walk())
+            .filter_map(|c| {
+                m.o2n
+                    .get(&c.id())
+                    .and_then(|k| slot.get(&k.id()).map(|&i| (k.id(), i)))
+            })
+            .collect();
+        let pos: Vec<usize> = kids.iter().map(|k| k.1).collect();
+        moved.extend(
+            kids.iter()
+                .zip(stable(&pos))
+                .filter(|(_, keep)| !keep)
+                .map(|(k, _)| k.0),
+        );
+    }
+    moved
+}
+
 pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<String> {
     let (on, nn) = (nodes(old), nodes(new));
     let m = Map::new(&on, os, &nn, ns);
+    let moved = moves(&on, &m);
+    let renamed = |o: Node, n: Node| n.kind().ends_with("identifier") && changed(o, os, n, ns);
+    let mut uses: HashMap<(&str, &str), usize> = HashMap::new();
+    for n in &nn {
+        if let Some(&o) = m.n2o.get(&n.id())
+            && renamed(o, *n)
+        {
+            *uses
+                .entry((&os[o.byte_range()], &ns[n.byte_range()]))
+                .or_default() += 1;
+        }
+    }
     let mut out = vec![];
     for n in &nn {
-        match m.n2o.get(&n.id()) {
-            Some(&o) if changed(o, os, *n, ns) => out.push(format!(
+        let Some(&o) = m.n2o.get(&n.id()) else {
+            if n.parent().is_none_or(|p| m.n2o.contains_key(&p.id())) {
+                out.push(format!("{} insert {} {}", at(*n), n.kind(), snip(*n, ns)));
+            }
+            continue;
+        };
+        if moved.contains(&n.id()) {
+            out.push(format!(
+                "{} move {} {} (from {})",
+                at(*n),
+                n.kind(),
+                snip(*n, ns),
+                at(o)
+            ));
+        }
+        if renamed(o, *n) {
+            let key = (&os[o.byte_range()], &ns[n.byte_range()]);
+            if let Some(c) = uses.remove(&key) {
+                let places = if c > 1 {
+                    format!(" ({c} places)")
+                } else {
+                    String::new()
+                };
+                out.push(format!("{} rename {} → {}{places}", at(*n), key.0, key.1));
+            }
+        } else if changed(o, os, *n, ns) {
+            out.push(format!(
                 "{} update {} {} → {}",
                 at(*n),
                 n.kind(),
                 snip(o, os),
                 snip(*n, ns)
-            )),
-            None if n.parent().is_none_or(|p| m.n2o.contains_key(&p.id())) => {
-                out.push(format!("{} insert {} {}", at(*n), n.kind(), snip(*n, ns)))
-            }
-            _ => {}
+            ));
         }
     }
     for o in &on {
@@ -149,7 +145,7 @@ mod tests {
                 "function fetchUser(id: number, force: boolean) { return db.find(id) }"
             ),
             [
-                "1:10 update identifier getUser → fetchUser",
+                "1:10 rename getUser → fetchUser",
                 "1:32 insert required_parameter force: boolean"
             ]
         );
