@@ -133,8 +133,11 @@ pub fn merge(repo: &Repo, name: &str) -> Res<String> {
             files.insert(path.clone(), h);
         }
     }
-    repo.checkout(&files)?;
     std::fs::write(repo.path("MERGE"), &theirs)?;
+    if let Err(e) = repo.checkout(&files) {
+        std::fs::remove_file(repo.path("MERGE"))?;
+        return Err(e);
+    }
     if conflicts.is_empty() {
         repo.snap(crate::store::Snapshot {
             intent: Some(format!("merge {name}")),

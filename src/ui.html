@@ -70,9 +70,9 @@
   }
   const mark = (p, at, n, v) => {
     const i = parseInt(at) - 1
-    for (const d of [...p.children].slice(i, i + n)) {
-      d.classList.add('hl')
-      d.style.setProperty('--c', `var(--${v})`)
+    for (let j = i; j < Math.min(i + n, p.children.length); j++) {
+      p.children[j].classList.add('hl')
+      p.children[j].style.setProperty('--c', `var(--${v})`)
     }
     return p.children[i]
   }

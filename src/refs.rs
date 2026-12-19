@@ -1,6 +1,9 @@
 use std::{
-    collections::{HashSet, VecDeque},
-    fs,
+    collections::{BTreeSet, HashSet, VecDeque},
+    fs, io,
+    path::PathBuf,
+    thread::sleep,
+    time::Duration,
 };
 
 use crate::{
@@ -21,6 +24,14 @@ pub fn valid(name: &str) -> Res<&str> {
 
 pub fn is_id(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub struct Lock(PathBuf);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 impl Repo {
@@ -56,13 +67,36 @@ impl Repo {
     }
 
     pub fn branches(&self) -> Res<Vec<String>> {
-        let mut out = vec![];
-        for entry in fs::read_dir(self.path("refs"))? {
-            out.push(entry?.file_name().to_string_lossy().into_owned());
-        }
+        let mut out: BTreeSet<String> = match fs::read_dir(self.path("refs")) {
+            Ok(dir) => dir
+                .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
+                .collect::<Result<_, _>>()?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => BTreeSet::new(),
+            Err(e) => return Err(e.into()),
+        };
         out.retain(|n| valid(n).is_ok());
-        out.sort();
-        Ok(out)
+        if self.head()?.is_some() {
+            out.insert(self.branch()?);
+        }
+        Ok(out.into_iter().collect())
+    }
+
+    pub fn lock(&self) -> Res<Lock> {
+        let path = self.path("LOCK");
+        for _ in 0..100 {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(_) => return Ok(Lock(path)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    sleep(Duration::from_millis(50))
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err("repository is busy (delete .chronosphere/LOCK if no cs command is running)".into())
     }
 
     pub fn resolve(&self, name: &str) -> Res<String> {

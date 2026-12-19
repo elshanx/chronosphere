@@ -49,11 +49,17 @@ fn read(stream: &TcpStream, local: Option<u16>) -> Res<Req> {
     Ok(Req { method, path, body })
 }
 
-fn answer(repo: &Repo, mut stream: TcpStream, local: Option<u16>, handle: Handler) -> Res<()> {
+fn answer(
+    repo: &Repo,
+    mut stream: TcpStream,
+    local: Option<u16>,
+    hub: bool,
+    handle: Handler,
+) -> Res<()> {
     let req = read(&stream, local);
     let head = req.as_ref().is_ok_and(|r| r.method == "HEAD");
     let (status, kind, body) = req
-        .and_then(|r| handle(repo, &r, local.is_none()))
+        .and_then(|r| handle(repo, &r, hub))
         .unwrap_or_else(|e| (500, "text/plain", e.to_string().into_bytes()));
     write!(
         stream,
@@ -66,11 +72,13 @@ fn answer(repo: &Repo, mut stream: TcpStream, local: Option<u16>, handle: Handle
     Ok(())
 }
 
-pub fn serve(repo: &Repo, addr: &str, local: Option<u16>, handle: Handler) -> Res<()> {
+pub fn serve(repo: &Repo, addr: &str, hub: bool, handle: Handler) -> Res<()> {
     let listener = TcpListener::bind(addr)?;
-    let shown = match local {
-        Some(port) => format!("ui at http://localhost:{port}"),
-        None => format!("hub at http://{addr}, no authentication"),
+    let bound = listener.local_addr()?;
+    let local = bound.ip().is_loopback().then_some(bound.port());
+    let shown = match hub {
+        false => format!("ui at http://localhost:{}", bound.port()),
+        true => format!("hub at http://{bound}, no authentication"),
     };
     println!("chronosphere {shown} (Ctrl-C to stop)");
     for stream in listener.incoming() {
@@ -80,7 +88,7 @@ pub fn serve(repo: &Repo, addr: &str, local: Option<u16>, handle: Handler) -> Re
             },
             stream?,
         );
-        thread::spawn(move || answer(&repo, stream, local, handle).map_err(|e| e.to_string()));
+        thread::spawn(move || answer(&repo, stream, local, hub, handle).map_err(|e| e.to_string()));
     }
     Ok(())
 }

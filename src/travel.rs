@@ -21,6 +21,21 @@ fn safe(path: &str) -> Res<()> {
 }
 
 impl Repo {
+    pub fn unmarked(&self, before: &Files, files: &Files) -> Res<()> {
+        let marked = |h: &String| {
+            self.blob(h).is_ok_and(|b| {
+                String::from_utf8_lossy(&b)
+                    .lines()
+                    .any(|l| l == "<<<<<<< ours")
+            })
+        };
+        let changed = files.iter().filter(|(p, h)| before.get(*p) != Some(*h));
+        if let Some((p, _)) = changed.into_iter().find(|(_, h)| marked(h)) {
+            return Err(format!("{p} still has conflict markers; fix them, then snap").into());
+        }
+        Ok(())
+    }
+
     pub fn autosave(&self, why: &str) -> Res<Option<String>> {
         self.snap(Snapshot {
             intent: Some(format!("autosave before {why}")),

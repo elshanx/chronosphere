@@ -53,11 +53,11 @@ fn handle(repo: &Repo, req: &Req, hub: bool) -> Res<Reply> {
 }
 
 pub fn run(repo: &Repo, port: u16) -> Res<()> {
-    serve(repo, &format!("127.0.0.1:{port}"), Some(port), handle)
+    serve(repo, &format!("127.0.0.1:{port}"), false, handle)
 }
 
 pub fn hub(repo: &Repo, addr: &str) -> Res<()> {
-    serve(repo, addr, None, handle)
+    serve(repo, addr, true, handle)
 }
 
 fn missing(what: &str) -> Res<Reply> {
