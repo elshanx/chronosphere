@@ -31,6 +31,8 @@
   pre { margin: 0; min-width: 0; overflow: auto; max-height: 70vh; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font: 12.5px/1.6 var(--mono) }
   pre div { white-space: pre; padding-right: 12px }
   pre div::before { content: attr(data-n); display: inline-block; width: 4em; padding-right: 1em; text-align: right; color: var(--dim) }
+  pre .fold { color: var(--dim); background: var(--line); cursor: pointer; padding-left: 5em }
+  pre .fold::before { content: none }
   pre .hl { background: color-mix(in srgb, var(--c) 18%, transparent); box-shadow: inset 3px 0 var(--c) }
 </style>
 <nav></nav>
@@ -63,7 +65,7 @@
   const code = text => {
     const p = el('pre')
     if (text.includes('\0')) return p.append(el('div', 'dim', 'binary file')), p
-    text.split('\n').forEach((line, i) => {
+    text.replace(/\n$/, '').split('\n').forEach((line, i) => {
       const d = el('div', '', line || ' ')
       d.dataset.n = i + 1
       p.append(d)
@@ -79,6 +81,24 @@
     return p.children[i]
   }
 
+  const fold = p => {
+    const rows = [...p.children], near = rows.map(() => Infinity), hide = []
+    let d = Infinity
+    rows.forEach((r, i) => near[i] = d = r.classList.contains('hl') ? 0 : d + 1)
+    d = Infinity
+    rows.reduceRight((_, r, i) => near[i] = Math.min(near[i], d = r.classList.contains('hl') ? 0 : d + 1), 0)
+    rows.forEach((r, i) => {
+      if (near[i] > 3) hide.push(r)
+      if (hide.length && (near[i] <= 3 || i === rows.length - 1)) {
+        const run = hide.splice(0), bar = el('div', 'fold', `⋯ ${run.length} unchanged lines`)
+        if (run.length < 2) return
+        run[0].before(bar)
+        run.forEach(r => r.hidden = true)
+        bar.onclick = () => (run.forEach(r => r.hidden = false), bar.remove())
+      }
+    })
+  }
+
   async function file(c) {
     const sec = el('section')
     sec.append(el('h2', '', c.path))
@@ -87,12 +107,11 @@
     pair.append(...blobs)
     if (!c.ops) {
       if (blobs.length === 1) mark(blobs[0], '1', blobs[0].children.length, c.status)
-      sec.append(verb(c.status), c.note, pair)
-      return sec
-    }
+      sec.append(verb(c.status))
+    } else if (!c.ops.length) sec.append(el('div', 'dim', 'no semantic changes'))
+    sec.append(c.note)
     const [old, neu] = blobs
-    if (!c.ops.length) sec.append(el('div', 'dim', 'no semantic changes'))
-    for (const [group, ops] of Map.groupBy(c.ops, op => op.group)) {
+    for (const [group, ops] of Map.groupBy(c.ops ?? [], op => op.group)) {
       sec.append(el('div', 'group', group))
       for (const op of ops) {
         const line = mark(op.verb === 'delete' ? old : neu, op.at, op.body.length + 1, op.verb)
@@ -104,6 +123,7 @@
         sec.append(row)
       }
     }
+    blobs.forEach(fold)
     sec.append(pair)
     return sec
   }
