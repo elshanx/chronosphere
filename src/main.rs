@@ -55,8 +55,9 @@ fn run(cli: Cli) -> Res<()> {
             let bold = Style::new().bold();
             let dim = Style::new().dimmed();
             let file = Style::new()
-                .fg_color(Some(AnsiColor::Magenta.into()))
-                .bold();
+                .fg_color(Some(AnsiColor::BrightWhite.into()))
+                .bold()
+                .underline();
             println!("{file}{}{file:#}", new.display());
             if groups.is_empty() {
                 println!("  {dim}no semantic changes{dim:#}");
