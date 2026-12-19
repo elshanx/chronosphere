@@ -35,20 +35,23 @@ pub fn nodes(root: Node) -> Vec<Node> {
 
 pub fn sigs(all: &[Node], src: &str) -> HashMap<usize, (u64, usize)> {
     let mut sig: HashMap<usize, (u64, usize)> = HashMap::new();
+    let mut kids: HashMap<usize, Vec<u64>> = HashMap::new();
+    let mut height: HashMap<usize, usize> = HashMap::new();
     for n in all.iter().rev() {
-        let (mut h, mut height) = (DefaultHasher::new(), 1);
+        let mut h = DefaultHasher::new();
         n.kind().hash(&mut h);
         if n.named_child_count() == 0 {
             src[n.byte_range()].hash(&mut h);
         }
-        for c in n.named_children(&mut n.walk()) {
-            if let Some(&(ch, ct)) = sig.get(&c.id()) {
-                ch.hash(&mut h);
-                height = height.max(ct + 1);
-            }
-        }
+        kids.remove(&n.id()).unwrap_or_default().hash(&mut h);
         tokens(*n).hash(&mut h);
-        sig.insert(n.id(), (h.finish(), height));
+        let (h, tall) = (h.finish(), height.remove(&n.id()).unwrap_or(0) + 1);
+        sig.insert(n.id(), (h, tall));
+        if let Some(p) = n.parent() {
+            kids.entry(p.id()).or_default().push(h);
+            let up = height.entry(p.id()).or_default();
+            *up = (*up).max(tall);
+        }
     }
     sig
 }

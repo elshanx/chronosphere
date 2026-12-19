@@ -1,4 +1,8 @@
-use std::{cmp::Reverse, collections::HashMap};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, VecDeque},
+    hash::Hash,
+};
 
 use tree_sitter::Node;
 
@@ -20,15 +24,19 @@ fn similar(a: Node, sa: &str, b: Node, sb: &str) -> bool {
     {
         return true;
     }
-    let (la, mut lb) = (leaves(a, sa), leaves(b, sb));
+    let (la, lb) = (leaves(a, sa), leaves(b, sb));
     let total = la.len() + lb.len();
-    let mut common = 0;
-    for x in la {
-        if let Some(i) = lb.iter().position(|y| *y == x) {
-            lb.swap_remove(i);
-            common += 1;
-        }
+    let mut left: HashMap<&str, usize> = HashMap::new();
+    for x in lb {
+        *left.entry(x).or_default() += 1;
     }
+    let common = la
+        .into_iter()
+        .filter(|x| {
+            left.get_mut(x)
+                .is_some_and(|c| c.checked_sub(1).map(|r| *c = r).is_some())
+        })
+        .count();
     4 * common >= total
 }
 
@@ -44,11 +52,53 @@ impl<'a, 'b> Map<'a, 'b> {
         self.n2o.insert(n.id(), o);
     }
 
+    fn link_all(&mut self, o: Node<'a>, n: Node<'b>) {
+        for (a, b) in nodes(o).into_iter().zip(nodes(n)) {
+            self.link(a, b);
+        }
+    }
+
+    fn recover<K: Hash + Eq>(
+        &mut self,
+        old: &[Node<'a>],
+        new: &[Node<'b>],
+        old_key: impl Fn(Node<'a>) -> K,
+        new_key: impl Fn(Node<'b>) -> K,
+        accept: impl Fn(Node<'a>, Node<'b>) -> bool,
+        deep: bool,
+    ) {
+        let mut free: HashMap<(usize, K), VecDeque<Node<'b>>> = HashMap::new();
+        for k in new.iter().filter(|k| !self.n2o.contains_key(&k.id())) {
+            if let Some(p) = k.parent() {
+                free.entry((p.id(), new_key(*k))).or_default().push_back(*k);
+            }
+        }
+        for c in old {
+            if self.o2n.contains_key(&c.id()) {
+                continue;
+            }
+            let Some(&np) = c.parent().and_then(|p| self.o2n.get(&p.id())) else {
+                continue;
+            };
+            let Some(q) = free.get_mut(&(np.id(), old_key(*c))) else {
+                continue;
+            };
+            let Some(k) = q.front().copied().filter(|k| accept(*c, *k)) else {
+                continue;
+            };
+            q.pop_front();
+            match deep {
+                true => self.link_all(*c, k),
+                false => self.link(*c, k),
+            }
+        }
+    }
+
     pub fn new(old: &[Node<'a>], os: &str, new: &[Node<'b>], ns: &str) -> Self {
         let (so, sn) = (sigs(old, os), sigs(new, ns));
-        let mut pool: HashMap<u64, Vec<Node<'a>>> = HashMap::new();
+        let mut pool: HashMap<u64, VecDeque<Node<'a>>> = HashMap::new();
         for o in old {
-            pool.entry(so[&o.id()].0).or_default().push(*o);
+            pool.entry(so[&o.id()].0).or_default().push_back(*o);
         }
         let mut order = new.to_vec();
         order.sort_by_key(|n| Reverse(sn[&n.id()].1));
@@ -57,13 +107,13 @@ impl<'a, 'b> Map<'a, 'b> {
             if m.n2o.contains_key(&n.id()) {
                 continue;
             }
-            let hit = pool
-                .get(&sn[&n.id()].0)
-                .and_then(|c| c.iter().find(|o| !m.o2n.contains_key(&o.id())));
-            if let Some(&o) = hit {
-                for (a, b) in nodes(o).into_iter().zip(nodes(n)) {
-                    m.link(a, b);
-                }
+            let Some(q) = pool.get_mut(&sn[&n.id()].0) else {
+                continue;
+            };
+            let taken = q.iter().take_while(|o| m.o2n.contains_key(&o.id())).count();
+            q.drain(..taken);
+            if let Some(o) = q.pop_front() {
+                m.link_all(o, n);
             }
         }
         for o in old.iter().rev().filter(|o| o.named_child_count() > 0) {
@@ -71,14 +121,14 @@ impl<'a, 'b> Map<'a, 'b> {
                 continue;
             }
             let mut votes: HashMap<usize, (Node<'b>, usize)> = HashMap::new();
-            for d in nodes(*o).into_iter().skip(1) {
-                let mut up = m.o2n.get(&d.id()).and_then(|p| p.parent());
-                while let Some(p) = up {
-                    if p.kind() == o.kind() && !m.n2o.contains_key(&p.id()) {
-                        votes.entry(p.id()).or_insert((p, 0)).1 += 1;
-                    }
-                    up = p.parent();
-                }
+            let mut walk = o.walk();
+            let parents: Vec<Node<'b>> = o
+                .named_children(&mut walk)
+                .filter_map(|c| m.o2n.get(&c.id()).and_then(|k| k.parent()))
+                .filter(|p| p.kind() == o.kind() && !m.n2o.contains_key(&p.id()))
+                .collect();
+            for p in parents {
+                votes.entry(p.id()).or_insert((p, 0)).1 += 1;
             }
             if let Some((n, _)) = votes
                 .into_values()
@@ -95,35 +145,22 @@ impl<'a, 'b> Map<'a, 'b> {
         {
             m.link(o, n);
         }
-        for o in old {
-            let Some(&n) = m.o2n.get(&o.id()) else {
-                continue;
-            };
-            let kids: Vec<_> = n.named_children(&mut n.walk()).collect();
-            for same in [true, false] {
-                for c in o.named_children(&mut o.walk()) {
-                    let free = kids.iter().find(|k| {
-                        !m.n2o.contains_key(&k.id())
-                            && if same {
-                                so[&c.id()].0 == sn[&k.id()].0
-                            } else {
-                                k.kind() == c.kind()
-                                    && ((c.named_child_count() == 0 && k.named_child_count() == 0)
-                                        || similar(c, os, **k, ns))
-                            }
-                    });
-                    if let (false, Some(&k)) = (m.o2n.contains_key(&c.id()), free) {
-                        if same {
-                            for (a, b) in nodes(c).into_iter().zip(nodes(k)) {
-                                m.link(a, b);
-                            }
-                        } else {
-                            m.link(c, k);
-                        }
-                    }
-                }
-            }
-        }
+        m.recover(
+            old,
+            new,
+            |c| so[&c.id()].0,
+            |k| sn[&k.id()].0,
+            |_, _| true,
+            true,
+        );
+        m.recover(
+            old,
+            new,
+            |c| c.kind(),
+            |k| k.kind(),
+            |c, k| c.named_child_count() + k.named_child_count() == 0 || similar(c, os, k, ns),
+            false,
+        );
         m
     }
 }

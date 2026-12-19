@@ -15,16 +15,17 @@ fn changed(o: Node, os: &str, n: Node, ns: &str) -> bool {
 }
 
 fn stable(pos: &[usize]) -> Vec<bool> {
-    let (mut len, mut prev) = (vec![1; pos.len()], vec![None; pos.len()]);
-    for i in 0..pos.len() {
-        for j in 0..i {
-            if pos[j] < pos[i] && len[j] + 1 > len[i] {
-                (len[i], prev[i]) = (len[j] + 1, Some(j));
-            }
+    let (mut tails, mut prev): (Vec<usize>, Vec<Option<usize>>) = (vec![], vec![None; pos.len()]);
+    for (i, &p) in pos.iter().enumerate() {
+        let at = tails.partition_point(|&t| pos[t] < p);
+        prev[i] = at.checked_sub(1).map(|a| tails[a]);
+        match tails.get_mut(at) {
+            Some(t) => *t = i,
+            None => tails.push(i),
         }
     }
     let mut keep = vec![false; pos.len()];
-    let mut i = (0..pos.len()).max_by_key(|&i| len[i]);
+    let mut i = tails.last().copied();
     while let Some(k) = i {
         keep[k] = true;
         i = prev[k];

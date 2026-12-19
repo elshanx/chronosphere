@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -53,11 +53,13 @@ fn note(path: &str, verb: &str, text: &str) {
 fn ops(path: &str, ops: &[Op]) {
     let (bold, dim) = (Style::new().bold(), Style::new().dimmed());
     let mut groups: Vec<(&str, Vec<&Op>)> = vec![];
+    let mut index: HashMap<&str, usize> = HashMap::new();
     for op in ops {
-        match groups.iter_mut().find(|g| g.0 == op.group) {
-            Some(g) => g.1.push(op),
-            None => groups.push((&op.group, vec![op])),
-        }
+        let i = *index.entry(&op.group).or_insert_with(|| {
+            groups.push((&op.group, vec![]));
+            groups.len() - 1
+        });
+        groups[i].1.push(op);
     }
     header(path);
     if groups.is_empty() {
