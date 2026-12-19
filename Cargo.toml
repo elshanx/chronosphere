@@ -2,6 +2,9 @@
 name = "chronosphere"
 version = "0.1.0"
 edition = "2024"
+description = "A version control system for AI engineering, built around semantic diff"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/elshanx/chronosphere"
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
