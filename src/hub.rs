@@ -2,90 +2,21 @@ use std::{collections::HashSet, fs};
 
 use crate::{
     Res,
-    http::{Reply, Req, request},
+    http::request,
     merge,
-    refs::{is_id, valid},
+    refs::is_id,
     store::{Repo, Snapshot, hash, short, write_atomic},
 };
 
-fn missing(what: &str) -> Res<Reply> {
-    Ok((404, "text/plain", format!("no {what}").into_bytes()))
-}
-
-fn check(id: &str, body: &[u8]) -> Res<()> {
+pub fn check(id: &str, body: &[u8]) -> Res<()> {
     match is_id(id) && hash(body) == id {
         true => Ok(()),
         false => Err(format!("content does not match {}", short(id)).into()),
     }
 }
 
-fn store_snapshot(repo: &Repo, id: &str, body: &[u8]) -> Res<()> {
-    check(id, body)?;
-    let s: Snapshot = serde_json::from_slice(body)?;
-    if let Some(p) = s
-        .parent
-        .iter()
-        .chain(&s.merged)
-        .find(|p| !has(repo, "snapshots", p))
-    {
-        return Err(format!("parent {} is missing", short(p)).into());
-    }
-    if let Some(h) = s.files.values().find(|h| !has(repo, "objects", h)) {
-        return Err(format!("object {} is missing", short(h)).into());
-    }
-    write_atomic(&repo.path(&format!("snapshots/{id}")), body)
-}
-
-fn has(repo: &Repo, kind: &str, id: &str) -> bool {
+pub fn has(repo: &Repo, kind: &str, id: &str) -> bool {
     is_id(id) && repo.path(&format!("{kind}/{id}")).exists()
-}
-
-pub fn raw(repo: &Repo, req: &Req, rest: &str, writable: bool) -> Res<Reply> {
-    let (kind, name) = rest.split_once('/').ok_or("bad path")?;
-    let body = &req.body;
-    match (req.method.as_str(), kind) {
-        ("GET" | "HEAD", "refs") => match repo.tip(valid(name)?)? {
-            Some(id) => Ok((200, "text/plain", id.into_bytes())),
-            None => missing("branch"),
-        },
-        ("GET" | "HEAD", "objects" | "snapshots") if !has(repo, kind, name) => missing(kind),
-        ("HEAD", _) => Ok((200, "text/plain", vec![])),
-        ("GET", "objects") => Ok((200, "application/octet-stream", repo.blob(name)?)),
-        ("GET", "snapshots") => Ok((
-            200,
-            "application/json",
-            fs::read(repo.path(&format!("snapshots/{name}")))?,
-        )),
-        ("PUT", _) if !writable => Err("read only (run `cs hub` to accept pushes)".into()),
-        ("PUT", "objects") => {
-            check(name, body)?;
-            repo.put_blob(body)?;
-            Ok((200, "text/plain", vec![]))
-        }
-        ("PUT", "snapshots") => {
-            store_snapshot(repo, name, body)?;
-            Ok((200, "text/plain", vec![]))
-        }
-        ("PUT", "refs") => {
-            let new = String::from_utf8(body.clone())?;
-            let old = repo.tip(valid(name)?)?;
-            if !has(repo, "snapshots", &new) {
-                return Err("unknown snapshot".into());
-            }
-            if let Some(old) = old
-                && !repo.ancestors(&new)?.contains(&old)
-            {
-                return Ok((
-                    409,
-                    "text/plain",
-                    b"not a fast-forward (run `cs pull` first)".to_vec(),
-                ));
-            }
-            repo.set_tip(name, &new)?;
-            Ok((200, "text/plain", vec![]))
-        }
-        _ => missing("route"),
-    }
 }
 
 fn call(method: &str, url: &str, path: &str, body: &[u8]) -> Res<(u16, Vec<u8>)> {

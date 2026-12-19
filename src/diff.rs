@@ -3,8 +3,9 @@ use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
 use crate::{
+    changes::Op,
     map::Map,
-    tree::{Op, at, is_owner, nodes, owner, rest, snip, tokens},
+    tree::{at, is_owner, nodes, owner, rest, snip, tokens},
 };
 
 fn changed(o: Node, os: &str, n: Node, ns: &str) -> bool {
@@ -149,94 +150,4 @@ pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<Op> {
         }
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tree::parse;
-
-    fn ops(a: &str, b: &str) -> Vec<String> {
-        let (ta, tb) = (parse(a, "a.ts").unwrap(), parse(b, "a.ts").unwrap());
-        diff(ta.root_node(), a, tb.root_node(), b)
-            .into_iter()
-            .map(|op| format!("{} {} {}", op.at, op.verb, op.text))
-            .collect()
-    }
-
-    #[test]
-    fn grouping() {
-        let (a, b) = (
-            "class A { m() { return 1 } } const f = () => 1; let x = 1;",
-            "class A { m() { return 2 } } const f = () => 2; let x = 2;",
-        );
-        let (ta, tb) = (parse(a, "a.ts").unwrap(), parse(b, "a.ts").unwrap());
-        let groups: Vec<String> = diff(ta.root_node(), a, tb.root_node(), b)
-            .into_iter()
-            .map(|op| op.group)
-            .collect();
-        assert_eq!(groups, ["method A.m", "function f", "top level"]);
-        let groups = |a: &str, b: &str, path: &str| -> Vec<String> {
-            let (ta, tb) = (parse(a, path).unwrap(), parse(b, path).unwrap());
-            diff(ta.root_node(), a, tb.root_node(), b)
-                .into_iter()
-                .map(|op| op.group)
-                .collect()
-        };
-        assert_eq!(
-            groups(
-                "class A:\n    def m(self):\n        return 1\n",
-                "class A:\n    def m(self):\n        return 2\n",
-                "a.py"
-            ),
-            ["function A.m"]
-        );
-        assert_eq!(
-            groups(
-                "impl A { fn m() -> u8 { 1 } }",
-                "impl A { fn m() -> u8 { 2 } }",
-                "a.rs"
-            ),
-            ["function A.m"]
-        );
-        assert_eq!(
-            groups(
-                "package a\nfunc (s S) M() int { return 1 }\n",
-                "package a\nfunc (s S) M() int { return 2 }\n",
-                "a.go"
-            ),
-            ["method M"]
-        );
-        assert_eq!(
-            groups("const f = () => 1;", "const f = () => 2;", "a.js"),
-            ["function f"]
-        );
-    }
-
-    #[test]
-    fn diffing() {
-        assert_eq!(
-            ops(
-                "function getUser(id: number) { return db.find(id) }",
-                "function fetchUser(id: number, force: boolean) { return db.find(id) }"
-            ),
-            [
-                "1:10 rename getUser → fetchUser",
-                "1:32 insert required_parameter force: boolean"
-            ]
-        );
-        assert_eq!(
-            ops("a + b;", "a - b;"),
-            ["1:1 update binary_expression a + b → a - b"]
-        );
-        assert_eq!(
-            ops("x(1); y(2);", "x(1);"),
-            ["1:7 delete expression_statement y(2);"]
-        );
-        assert_eq!(ops("x(1);", "x(1);"), Vec::<String>::new());
-        assert_eq!(
-            ops("x(1);", "z(1); x(1);"),
-            ["1:1 insert expression_statement z(1);"]
-        );
-    }
 }

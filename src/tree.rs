@@ -3,7 +3,6 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
 };
 
-use serde::Serialize;
 use tree_sitter::{Language, Node, Tree};
 
 use crate::Res;
@@ -40,6 +39,14 @@ pub fn nodes(root: Node) -> Vec<Node> {
         stack.extend(kids.into_iter().rev());
     }
     out
+}
+
+pub fn leaves<'s>(n: Node, src: &'s str) -> Vec<&'s str> {
+    nodes(n)
+        .into_iter()
+        .filter(|d| d.named_child_count() == 0)
+        .map(|d| &src[d.byte_range()])
+        .collect()
 }
 
 pub fn sigs(all: &[Node], src: &str) -> HashMap<usize, (u64, usize)> {
@@ -98,15 +105,6 @@ pub fn tokens<'t>(n: Node<'t>) -> Vec<&'t str> {
         .filter(|c| !c.is_named() && !matches!(c.kind(), ";" | ","))
         .map(|c| c.kind())
         .collect()
-}
-
-#[derive(Serialize)]
-pub struct Op {
-    pub group: String,
-    pub at: String,
-    pub verb: &'static str,
-    pub text: String,
-    pub body: Vec<String>,
 }
 
 pub fn at(n: Node) -> String {

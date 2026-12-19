@@ -1,5 +1,8 @@
 mod auto;
+mod changes;
+mod cli;
 mod diff;
+mod export;
 mod git;
 mod http;
 mod hub;
@@ -8,92 +11,18 @@ mod merge;
 mod refs;
 mod report;
 mod store;
+#[cfg(test)]
+mod tests;
+mod travel;
 mod tree;
 mod ui;
 
 use std::{error::Error, fs, path::Path, process::ExitCode};
 
-use clap::{Args, Parser, Subcommand};
-use report::Change;
+use changes::Change;
+use clap::Parser;
+use cli::{Cli, Command, Meta};
 use store::{Repo, Snapshot, short};
-
-#[derive(Parser)]
-#[command(
-    name = "cs",
-    version,
-    about = "chronosphere: a version control system for AI engineering"
-)]
-struct Cli {
-    #[command(subcommand)]
-    command: Command,
-}
-
-#[derive(Args, Clone)]
-struct Meta {
-    #[arg(short = 'm', long, help = "Why this change was made")]
-    intent: Option<String>,
-    #[arg(long, help = "The prompt that produced this change")]
-    prompt: Option<String>,
-    #[arg(long, help = "The model or agent that made this change")]
-    model: Option<String>,
-}
-
-#[derive(Subcommand)]
-enum Command {
-    #[command(about = "Create a repository in the current folder")]
-    Init,
-    #[command(about = "Save a snapshot of every file")]
-    Snap(Meta),
-    #[command(about = "Save a snapshot each time a file changes")]
-    Watch(Meta),
-    #[command(about = "List snapshots, newest first")]
-    Log,
-    #[command(
-        about = "Semantic diff: two files, one snapshot, two snapshots, or the last snapshot and your files"
-    )]
-    Diff {
-        from: Option<String>,
-        to: Option<String>,
-        #[arg(long, help = "Print changes as JSON")]
-        json: bool,
-    },
-    #[command(about = "Restore your files to a snapshot or branch, as a new snapshot")]
-    Timewalk { to: String },
-    #[command(about = "Switch branch, or list branches with no name")]
-    Shukuchi {
-        name: Option<String>,
-        #[arg(short, long, help = "Create the branch here first")]
-        create: bool,
-    },
-    #[command(about = "Merge a branch or snapshot into this branch, declaration by declaration")]
-    Merge { name: String },
-    #[command(about = "Snapshot each Claude Code edit (reads hook JSON on stdin, never fails)")]
-    Hook {
-        #[arg(long, help = "The model to record")]
-        model: Option<String>,
-    },
-    #[command(
-        about = "Import git history into branch `git`, or export this branch to git branch cs-<name>"
-    )]
-    Git {
-        #[arg(value_parser = ["import", "export"])]
-        action: String,
-    },
-    #[command(about = "Serve this repo as a hub that accepts pushes")]
-    Hub {
-        #[arg(long, default_value = "127.0.0.1:7800")]
-        addr: String,
-    },
-    #[command(about = "Send this branch to a hub, e.g. http://127.0.0.1:7800")]
-    Push { url: String },
-    #[command(about = "Fetch this branch from a hub and merge it")]
-    Pull { url: String },
-    #[command(about = "Browse snapshots and diffs in your browser")]
-    Ui {
-        #[arg(long, default_value_t = 7700)]
-        port: u16,
-    },
-}
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
@@ -139,7 +68,7 @@ fn run(cli: Cli) -> Res<()> {
                 "imported {} commits into branch git",
                 git::import(&find()?)?
             ),
-            _ => println!("{}", git::export(&find()?)?),
+            _ => println!("{}", export::export(&find()?)?),
         },
         Command::Hub { addr } => ui::hub(&find()?, &addr)?,
         Command::Push { url } => println!("{}", hub::push(&find()?, &url)?),
@@ -170,7 +99,7 @@ fn run(cli: Cli) -> Res<()> {
         } if Path::new(&a).is_file() => {
             let read = |p: &str| fs::read(p).map_err(|e| format!("{p}: {e}"));
             let ops =
-                report::file_diff(&b, &read(&a)?, &read(&b)?).map_err(|e| format!("{b}: {e}"))?;
+                changes::file_diff(&b, &read(&a)?, &read(&b)?).map_err(|e| format!("{b}: {e}"))?;
             let change = Change {
                 path: b,
                 status: "changed",
@@ -198,7 +127,7 @@ fn run(cli: Cli) -> Res<()> {
                 }
                 _ => repo.working()?,
             };
-            report::show(json, &report::changes(&repo, &old, &new)?)?;
+            report::show(json, &changes::changes(&repo, &old, &new)?)?;
         }
         Command::Ui { port } => ui::run(&find()?, port)?,
     }

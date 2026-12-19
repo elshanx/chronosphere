@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use crate::{
     Res,
@@ -33,11 +33,8 @@ fn chunks<'s>(src: &'s str, path: &str) -> Res<Chunks<'s>> {
 
 fn conflict(o: &str, t: &str) -> String {
     let body = |s: &str| s.trim_matches('\n').to_string();
-    let lead = match o.is_empty() {
-        true => t,
-        false => o,
-    };
-    let lead = &lead[..lead.len() - lead.trim_start_matches('\n').len()];
+    let side = if o.is_empty() { t } else { o };
+    let lead = &side[..side.len() - side.trim_start_matches('\n').len()];
     format!(
         "{lead}<<<<<<< ours\n{}\n=======\n{}\n>>>>>>> theirs",
         body(o),
@@ -45,7 +42,7 @@ fn conflict(o: &str, t: &str) -> String {
     )
 }
 
-fn pick<'s>(b: Option<&'s str>, o: Option<&'s str>, t: Option<&'s str>) -> Option<Option<&'s str>> {
+fn pick<T: PartialEq>(b: Option<T>, o: Option<T>, t: Option<T>) -> Option<Option<T>> {
     match () {
         _ if o == t || t == b => Some(o),
         _ if o == b => Some(t),
@@ -90,11 +87,6 @@ pub fn merge_text(path: &str, base: &str, ours: &str, theirs: &str) -> (String, 
     (out, clean)
 }
 
-fn base(repo: &Repo, ours: &str, theirs: &str) -> Res<Option<String>> {
-    let seen: HashSet<String> = repo.ancestors(theirs)?.into_iter().collect();
-    Ok(repo.ancestors(ours)?.into_iter().find(|a| seen.contains(a)))
-}
-
 pub fn merge(repo: &Repo, name: &str) -> Res<String> {
     let theirs = repo.resolve(name)?;
     repo.autosave(&format!("merge {name}"))?;
@@ -103,7 +95,7 @@ pub fn merge(repo: &Repo, name: &str) -> Res<String> {
         repo.set_head(&theirs)?;
         return Ok(format!("fast-forward to {}", short(name)));
     };
-    let base = base(repo, &ours, &theirs)?;
+    let base = repo.base(&ours, &theirs)?;
     if base.as_deref() == Some(&theirs) {
         return Ok("already up to date".into());
     }
@@ -118,16 +110,8 @@ pub fn merge(repo: &Repo, name: &str) -> Res<String> {
     let (mut files, mut conflicts) = (Files::new(), vec![]);
     for path in paths {
         let (b, o, t) = (bf.get(path), of.get(path), tf.get(path));
-        let chosen = match (
-            pick(
-                b.map(|s| s.as_str()),
-                o.map(|s| s.as_str()),
-                t.map(|s| s.as_str()),
-            ),
-            o,
-            t,
-        ) {
-            (Some(h), _, _) => h.map(str::to_string),
+        let chosen = match (pick(b, o, t), o, t) {
+            (Some(h), _, _) => h.cloned(),
             (None, Some(o), Some(t)) => {
                 let text = |h: Option<&String>| -> Res<String> {
                     h.map_or(Ok(String::new()), |h| Ok(String::from_utf8(repo.blob(h)?)?))
@@ -162,31 +146,4 @@ pub fn merge(repo: &Repo, name: &str) -> Res<String> {
         "conflicts in:\n  {}\nfix the <<<<<<< markers, then run `cs snap`",
         conflicts.join("\n  ")
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::merge_text;
-
-    #[test]
-    fn merging() {
-        let base = "function f() { return 1 }\n\nfunction g() { return 1 }\n";
-        let ours = "function f() { return 2 }\n\nfunction g() { return 1 }\n";
-        let theirs = "function f() { return 1 }\n\nfunction g() { return 3 }\n\nfunction h() {}\n";
-        assert_eq!(
-            merge_text("a.ts", base, ours, theirs),
-            (
-                "function f() { return 2 }\n\nfunction g() { return 3 }\n\nfunction h() {}\n"
-                    .into(),
-                true
-            )
-        );
-        let (text, clean) = merge_text("a.ts", base, ours, "function f() { return 9 }\n");
-        assert!(
-            !clean
-                && text.contains(
-                    "<<<<<<< ours\nfunction f() { return 2 }\n=======\nfunction f() { return 9 }"
-                )
-        );
-    }
 }

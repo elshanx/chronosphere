@@ -6,15 +6,7 @@ use std::{
 
 use tree_sitter::Node;
 
-use crate::tree::{nodes, sigs};
-
-fn leaves<'s>(n: Node, src: &'s str) -> Vec<&'s str> {
-    nodes(n)
-        .into_iter()
-        .filter(|d| d.named_child_count() == 0)
-        .map(|d| &src[d.byte_range()])
-        .collect()
-}
+use crate::tree::{leaves, nodes, sigs};
 
 fn similar(a: Node, sa: &str, b: Node, sb: &str) -> bool {
     if nodes(a)
@@ -27,9 +19,8 @@ fn similar(a: Node, sa: &str, b: Node, sb: &str) -> bool {
     let (la, lb) = (leaves(a, sa), leaves(b, sb));
     let total = la.len() + lb.len();
     let mut left: HashMap<&str, usize> = HashMap::new();
-    for x in lb {
-        *left.entry(x).or_default() += 1;
-    }
+    lb.into_iter()
+        .for_each(|x| *left.entry(x).or_default() += 1);
     let common = la
         .into_iter()
         .filter(|x| {
