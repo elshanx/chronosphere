@@ -13,6 +13,10 @@ pub fn language(path: &str) -> Option<Language> {
     Some(match ext {
         "ts" | "mts" | "cts" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
         "tsx" => tree_sitter_typescript::LANGUAGE_TSX.into(),
+        "js" | "mjs" | "cjs" | "jsx" => tree_sitter_javascript::LANGUAGE.into(),
+        "py" => tree_sitter_python::LANGUAGE.into(),
+        "rs" => tree_sitter_rust::LANGUAGE.into(),
+        "go" => tree_sitter_go::LANGUAGE.into(),
         _ => return None,
     })
 }
@@ -112,12 +116,18 @@ pub fn at(n: Node) -> String {
 
 fn word(n: Node) -> Option<&'static str> {
     match n.kind() {
-        "function_declaration" | "generator_function_declaration" => Some("function"),
-        "class_declaration" | "abstract_class_declaration" => Some("class"),
-        "method_definition" => Some("method"),
-        "interface_declaration" => Some("interface"),
-        "type_alias_declaration" => Some("type"),
-        "enum_declaration" => Some("enum"),
+        "function_declaration"
+        | "generator_function_declaration"
+        | "function_definition"
+        | "function_item" => Some("function"),
+        "class_declaration" | "abstract_class_declaration" | "class_definition" => Some("class"),
+        "method_definition" | "method_declaration" => Some("method"),
+        "interface_declaration" | "trait_item" => Some("interface"),
+        "type_alias_declaration" | "type_spec" => Some("type"),
+        "enum_declaration" | "enum_item" => Some("enum"),
+        "struct_item" => Some("struct"),
+        "impl_item" => Some("impl"),
+        "mod_item" => Some("module"),
         "variable_declarator"
             if n.child_by_field_name("value")
                 .is_some_and(|v| matches!(v.kind(), "arrow_function" | "function_expression")) =>
@@ -139,6 +149,7 @@ pub fn owner(n: Node, src: &str) -> String {
             kind.get_or_insert(w);
             names.push(
                 c.child_by_field_name("name")
+                    .or_else(|| c.child_by_field_name("type"))
                     .map_or("?", |x| &src[x.byte_range()]),
             );
         }

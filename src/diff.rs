@@ -176,6 +176,41 @@ mod tests {
             .map(|op| op.group)
             .collect();
         assert_eq!(groups, ["method A.m", "function f", "top level"]);
+        let groups = |a: &str, b: &str, path: &str| -> Vec<String> {
+            let (ta, tb) = (parse(a, path).unwrap(), parse(b, path).unwrap());
+            diff(ta.root_node(), a, tb.root_node(), b)
+                .into_iter()
+                .map(|op| op.group)
+                .collect()
+        };
+        assert_eq!(
+            groups(
+                "class A:\n    def m(self):\n        return 1\n",
+                "class A:\n    def m(self):\n        return 2\n",
+                "a.py"
+            ),
+            ["function A.m"]
+        );
+        assert_eq!(
+            groups(
+                "impl A { fn m() -> u8 { 1 } }",
+                "impl A { fn m() -> u8 { 2 } }",
+                "a.rs"
+            ),
+            ["function A.m"]
+        );
+        assert_eq!(
+            groups(
+                "package a\nfunc (s S) M() int { return 1 }\n",
+                "package a\nfunc (s S) M() int { return 2 }\n",
+                "a.go"
+            ),
+            ["method M"]
+        );
+        assert_eq!(
+            groups("const f = () => 1;", "const f = () => 2;", "a.js"),
+            ["function f"]
+        );
     }
 
     #[test]
