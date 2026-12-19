@@ -1,4 +1,5 @@
 mod diff;
+mod git;
 mod hook;
 mod map;
 mod merge;
@@ -69,6 +70,13 @@ enum Command {
         #[arg(long, help = "The model to record")]
         model: Option<String>,
     },
+    #[command(
+        about = "Import git history into branch `git`, or export this branch to git branch cs-<name>"
+    )]
+    Git {
+        #[arg(value_parser = ["import", "export"])]
+        action: String,
+    },
     #[command(about = "Browse snapshots and diffs in your browser")]
     Ui {
         #[arg(long, default_value_t = 7700)]
@@ -122,6 +130,13 @@ fn run(cli: Cli) -> Res<()> {
         Command::Hook { model } => {
             let _ = hook::hook(model);
         }
+        Command::Git { action } => match action.as_str() {
+            "import" => println!(
+                "imported {} commits into branch git",
+                git::import(&find()?)?
+            ),
+            _ => println!("{}", git::export(&find()?)?),
+        },
         Command::Log => report::log(&find()?)?,
         Command::Timewalk { to } => match find()?.timewalk(&to)? {
             Some(id) => println!("snapshot {}", short(&id)),
