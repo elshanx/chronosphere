@@ -1,164 +1,170 @@
-use std::{
-    cmp::Reverse,
-    collections::{HashMap, HashSet},
-    hash::{DefaultHasher, Hash, Hasher},
-};
+use std::{cmp::Reverse, collections::HashMap};
 
-use tree_sitter::{Node, Tree};
+use tree_sitter::Node;
 
-use crate::Res;
+use crate::tree::{at, nodes, sigs, snip, tokens};
 
-pub type Ids = HashSet<usize>;
-
-pub fn parse(src: &str, tsx: bool) -> Res<Tree> {
-    let lang = if tsx {
-        tree_sitter_typescript::LANGUAGE_TSX
-    } else {
-        tree_sitter_typescript::LANGUAGE_TYPESCRIPT
-    };
-    let mut parser = tree_sitter::Parser::new();
-    parser.set_language(&lang.into())?;
-    let tree = parser.parse(src, None).ok_or("parser cancelled")?;
-    if tree.root_node().has_error() {
-        return Err("syntax error".into());
-    }
-    Ok(tree)
+#[derive(Default)]
+struct Map<'a, 'b> {
+    o2n: HashMap<usize, Node<'b>>,
+    n2o: HashMap<usize, Node<'a>>,
 }
 
-fn nodes(root: Node) -> Vec<Node> {
-    let (mut out, mut stack) = (vec![], vec![root]);
-    while let Some(n) = stack.pop() {
-        out.push(n);
-        let kids: Vec<_> = n.named_children(&mut n.walk()).collect();
-        stack.extend(kids.into_iter().rev());
+impl<'a, 'b> Map<'a, 'b> {
+    fn link(&mut self, o: Node<'a>, n: Node<'b>) {
+        self.o2n.insert(o.id(), n);
+        self.n2o.insert(n.id(), o);
     }
-    out
-}
 
-fn sigs(all: &[Node], src: &str) -> HashMap<usize, (u64, usize)> {
-    let mut sig: HashMap<usize, (u64, usize)> = HashMap::new();
-    for n in all.iter().rev() {
-        let (mut h, mut height) = (DefaultHasher::new(), 1);
-        n.kind().hash(&mut h);
-        if n.named_child_count() == 0 {
-            src[n.byte_range()].hash(&mut h);
+    fn new(old: &[Node<'a>], os: &str, new: &[Node<'b>], ns: &str) -> Self {
+        let (so, sn) = (sigs(old, os), sigs(new, ns));
+        let mut pool: HashMap<u64, Vec<Node<'a>>> = HashMap::new();
+        for o in old {
+            pool.entry(so[&o.id()].0).or_default().push(*o);
         }
-        for c in n.children(&mut n.walk()) {
-            match sig.get(&c.id()) {
-                Some(&(ch, ct)) => {
-                    ch.hash(&mut h);
-                    height = height.max(ct + 1);
+        let mut order = new.to_vec();
+        order.sort_by_key(|n| Reverse(sn[&n.id()].1));
+        let mut m = Self::default();
+        for n in order.into_iter().take_while(|n| sn[&n.id()].1 > 1) {
+            if m.n2o.contains_key(&n.id()) {
+                continue;
+            }
+            let hit = pool
+                .get(&sn[&n.id()].0)
+                .and_then(|c| c.iter().find(|o| !m.o2n.contains_key(&o.id())));
+            if let Some(&o) = hit {
+                for (a, b) in nodes(o).into_iter().zip(nodes(n)) {
+                    m.link(a, b);
                 }
-                None => c.kind().hash(&mut h),
             }
         }
-        sig.insert(n.id(), (h.finish(), height));
-    }
-    sig
-}
-
-pub fn matches(old: Node, old_src: &str, new: Node, new_src: &str) -> (Ids, Ids) {
-    let (old, new) = (nodes(old), nodes(new));
-    let (so, sn) = (sigs(&old, old_src), sigs(&new, new_src));
-    let mut pool: HashMap<u64, Vec<Node>> = HashMap::new();
-    for n in &old {
-        pool.entry(so[&n.id()].0).or_default().push(*n);
-    }
-    let mut order = new.clone();
-    order.sort_by_key(|n| Reverse(sn[&n.id()].1));
-    let (mut mo, mut mn) = (Ids::new(), Ids::new());
-    for n in order {
-        if mn.contains(&n.id()) {
-            continue;
+        for o in old.iter().rev().filter(|o| o.named_child_count() > 0) {
+            if m.o2n.contains_key(&o.id()) {
+                continue;
+            }
+            let mut votes: HashMap<usize, (Node<'b>, usize)> = HashMap::new();
+            for d in nodes(*o).into_iter().skip(1) {
+                let mut up = m.o2n.get(&d.id()).and_then(|p| p.parent());
+                while let Some(p) = up {
+                    if p.kind() == o.kind() && !m.n2o.contains_key(&p.id()) {
+                        votes.entry(p.id()).or_insert((p, 0)).1 += 1;
+                    }
+                    up = p.parent();
+                }
+            }
+            if let Some((n, _)) = votes
+                .into_values()
+                .max_by_key(|(n, c)| (*c, Reverse(n.start_byte())))
+            {
+                m.link(*o, n);
+            }
         }
-        if let Some(&o) = pool
-            .get(&sn[&n.id()].0)
-            .and_then(|c| c.iter().find(|o| !mo.contains(&o.id())))
+        if let (Some(&o), Some(&n)) = (old.first(), new.first())
+            && o.kind() == n.kind()
+            && !m.o2n.contains_key(&o.id())
+            && !m.n2o.contains_key(&n.id())
         {
-            mo.extend(nodes(o).iter().map(|d| d.id()));
-            mn.extend(nodes(n).iter().map(|d| d.id()));
+            m.link(o, n);
         }
+        for o in old {
+            let Some(&n) = m.o2n.get(&o.id()) else {
+                continue;
+            };
+            let kids: Vec<_> = n.named_children(&mut n.walk()).collect();
+            for same in [true, false] {
+                for c in o.named_children(&mut o.walk()) {
+                    let free = kids.iter().find(|k| {
+                        !m.n2o.contains_key(&k.id())
+                            && if same {
+                                so[&c.id()].0 == sn[&k.id()].0
+                            } else {
+                                k.kind() == c.kind()
+                            }
+                    });
+                    if let (false, Some(&k)) = (m.o2n.contains_key(&c.id()), free) {
+                        if same {
+                            for (a, b) in nodes(c).into_iter().zip(nodes(k)) {
+                                m.link(a, b);
+                            }
+                        } else {
+                            m.link(c, k);
+                        }
+                    }
+                }
+            }
+        }
+        m
     }
-    (mo, mn)
 }
 
-pub fn show(n: Node, src: &str, done: &Ids, sign: char, depth: usize) {
-    let mark = if done.contains(&n.id()) {
-        '='
-    } else if nodes(n).iter().any(|d| done.contains(&d.id())) {
-        '~'
-    } else {
-        sign
-    };
-    let text: String = if mark == '~' {
-        String::new()
-    } else {
-        src[n.byte_range()]
-            .lines()
-            .next()
-            .unwrap_or("")
-            .chars()
-            .take(60)
-            .collect()
-    };
-    println!(
-        "{}{}",
-        "  ".repeat(depth),
-        format!("{mark} {} {text}", n.kind()).trim_end()
-    );
-    if mark == '~' {
-        for c in n.named_children(&mut n.walk()) {
-            show(c, src, done, sign, depth + 1);
+fn changed(o: Node, os: &str, n: Node, ns: &str) -> bool {
+    match (o.named_child_count(), n.named_child_count()) {
+        (0, 0) => os[o.byte_range()] != ns[n.byte_range()],
+        (x, y) => x == y && tokens(o) != tokens(n),
+    }
+}
+
+pub fn diff(old: Node, os: &str, new: Node, ns: &str) -> Vec<String> {
+    let (on, nn) = (nodes(old), nodes(new));
+    let m = Map::new(&on, os, &nn, ns);
+    let mut out = vec![];
+    for n in &nn {
+        match m.n2o.get(&n.id()) {
+            Some(&o) if changed(o, os, *n, ns) => out.push(format!(
+                "{} update {} {} → {}",
+                at(*n),
+                n.kind(),
+                snip(o, os),
+                snip(*n, ns)
+            )),
+            None if n.parent().is_none_or(|p| m.n2o.contains_key(&p.id())) => {
+                out.push(format!("{} insert {} {}", at(*n), n.kind(), snip(*n, ns)))
+            }
+            _ => {}
         }
     }
+    for o in &on {
+        if !m.o2n.contains_key(&o.id()) && o.parent().is_none_or(|p| m.o2n.contains_key(&p.id())) {
+            out.push(format!("{} delete {} {}", at(*o), o.kind(), snip(*o, os)));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tree::parse;
 
-    fn unmatched(a: &str, b: &str) -> [Vec<String>; 2] {
+    fn ops(a: &str, b: &str) -> Vec<String> {
         let (ta, tb) = (parse(a, false).unwrap(), parse(b, false).unwrap());
-        let (ma, mb) = matches(ta.root_node(), a, tb.root_node(), b);
-        let left = |t: &Tree, src: &str, m: &Ids| {
-            nodes(t.root_node())
-                .into_iter()
-                .filter(|n| !m.contains(&n.id()))
-                .map(|n| {
-                    if n.named_child_count() == 0 {
-                        src[n.byte_range()].to_string()
-                    } else {
-                        n.kind().to_string()
-                    }
-                })
-                .collect()
-        };
-        [left(&ta, a, &ma), left(&tb, b, &mb)]
+        diff(ta.root_node(), a, tb.root_node(), b)
     }
 
     #[test]
-    fn matching() {
+    fn diffing() {
         assert_eq!(
-            unmatched("f(1); g(2);", "g(2); f(1);"),
-            [["program"], ["program"]]
-        );
-        assert_eq!(
-            unmatched("a + b;", "a - b;"),
-            [["program", "expression_statement", "binary_expression"]; 2]
-        );
-        assert_eq!(
-            unmatched(
-                "function getUser(id: number) { return id }",
-                "function fetchUser(id: number) { return id }"
+            ops(
+                "function getUser(id: number) { return db.find(id) }",
+                "function fetchUser(id: number, force: boolean) { return db.find(id) }"
             ),
             [
-                ["program", "function_declaration", "getUser"],
-                ["program", "function_declaration", "fetchUser"]
+                "1:10 update identifier getUser → fetchUser",
+                "1:32 insert required_parameter force: boolean"
             ]
         );
         assert_eq!(
-            unmatched("x(1);", "x(1); y(2);")[0],
-            Vec::<String>::from(["program".to_string()])
+            ops("a + b;", "a - b;"),
+            ["1:1 update binary_expression a + b → a - b"]
+        );
+        assert_eq!(
+            ops("x(1); y(2);", "x(1);"),
+            ["1:7 delete expression_statement y(2);"]
+        );
+        assert_eq!(ops("x(1);", "x(1);"), Vec::<String>::new());
+        assert_eq!(
+            ops("x(1);", "z(1); x(1);"),
+            ["1:1 insert expression_statement z(1);"]
         );
     }
 }

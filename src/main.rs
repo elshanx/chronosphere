@@ -1,4 +1,5 @@
 mod diff;
+mod tree;
 
 use std::{
     error::Error,
@@ -33,7 +34,7 @@ fn load(path: &Path) -> Res<(String, Tree)> {
     let with_path = |e: Box<dyn Error>| format!("{}: {e}", path.display());
     let src = fs::read_to_string(path).map_err(|e| with_path(e.into()))?;
     let tree =
-        diff::parse(&src, path.extension().is_some_and(|e| e == "tsx")).map_err(with_path)?;
+        tree::parse(&src, path.extension().is_some_and(|e| e == "tsx")).map_err(with_path)?;
     Ok((src, tree))
 }
 
@@ -41,11 +42,9 @@ fn run(cli: Cli) -> Res<()> {
     match cli.command {
         Command::Diff { old, new } => {
             let ((os, ot), (ns, nt)) = (load(&old)?, load(&new)?);
-            let (mo, mn) = diff::matches(ot.root_node(), &os, nt.root_node(), &ns);
-            println!("== {}", old.display());
-            diff::show(ot.root_node(), &os, &mo, '-', 0);
-            println!("== {}", new.display());
-            diff::show(nt.root_node(), &ns, &mn, '+', 0);
+            for op in diff::diff(ot.root_node(), &os, nt.root_node(), &ns) {
+                println!("{op}");
+            }
         }
     }
     Ok(())
